@@ -37,6 +37,9 @@ and MAX_PARTS and MAX_BYTES bound what is stored. The form has a field no visito
 (TRAP); a part that fills it is from a script that fills every field, and is
 dropped while being told it was stored.
 
+The site shows the responses at /feedback (feedback.html, served by app) to
+whoever gives the password in FEEDBACK_KEY; Feedback.latest is what it reads.
+
 Usage: python -m feedback export [--days N]
        python -m feedback delete ID [ID ...]
 export prints the responses as JSON lines, oldest first; delete removes the
@@ -81,6 +84,7 @@ MAX_SEARCH = 4000  # a query of the 2,000 characters the search accepts, encoded
 MAX_PARTS = 3000
 MAX_BYTES = 100_000_000
 MINUTE, DAY = 60, 86_400
+LATEST = 500  # the responses the site's page of them shows, the newest
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS feedback (
@@ -209,6 +213,35 @@ class Feedback:
             return False
 
 
+    def latest(self) -> list[dict] | None:
+        """The LATEST newest responses, newest first, each as export prints
+        one; None when they could not be read."""
+        if not self.url:
+            return None
+        import psycopg
+
+        try:
+            with psycopg.connect(self.url, connect_timeout=5) as conn:
+                if not self.made:
+                    conn.execute(SCHEMA)
+                rows = conn.execute(f"SELECT {', '.join(COLUMNS)} FROM feedback ORDER BY created DESC, id DESC LIMIT %s", (LATEST,)).fetchall()
+            self.made = True
+        except (psycopg.Error, OSError) as e:
+            print(f"feedback: {type(e).__name__}, the responses were not read", flush=True)
+            return None
+        return [record(row) for row in rows]
+
+
+COLUMNS = ("id", "response", "created", "updated", "visit", "internal", "found", "role", "text", "email", "context")
+
+
+def record(row: tuple) -> dict:
+    """A row of COLUMNS as JSON can hold it."""
+    r = dict(zip(COLUMNS, row))
+    r["created"], r["updated"] = r["created"].isoformat(), r["updated"].isoformat()
+    return r
+
+
 def connect():
     import psycopg
 
@@ -218,17 +251,12 @@ def connect():
     return psycopg.connect(url)
 
 
-COLUMNS = ("id", "response", "created", "updated", "visit", "internal", "found", "role", "text", "email", "context")
-
-
 def export(days: int | None) -> None:
     where = "WHERE created >= now() - make_interval(days => %s)" if days is not None else ""
     with connect() as conn:
         rows = conn.execute(f"SELECT {', '.join(COLUMNS)} FROM feedback {where} ORDER BY created, id", (days,) if days is not None else None)
         for row in rows:
-            r = dict(zip(COLUMNS, row))
-            r["created"], r["updated"] = r["created"].isoformat(), r["updated"].isoformat()
-            print(json.dumps(r, ensure_ascii=False))
+            print(json.dumps(record(row), ensure_ascii=False))
 
 
 def delete(ids: list[int]) -> None:

@@ -1,0 +1,352 @@
+<!doctype html>
+<!-- The responses to the feedback form, for whoever runs the site: app serves
+     this at /feedback behind a password, and the page reads
+     /feedback/responses every few seconds, so a response appears, and fills
+     in, as it is given. What visitors wrote is only ever set as text. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Feedback — Prowl</title>
+    <style>
+      :root {
+        --bg: #fdfaf4;
+        --surface: #fffefb;
+        --text: #1d1b26;
+        --muted: #74665b;
+        --border: #e5dfd6;
+        --accent: #683cd2;
+        --error: #be2323;
+        --note: #c8f53c;
+        --yes: #007560;
+        --yes-soft: #d7f7ed;
+        --partly: #8a4b00;
+        --partly-soft: #fbead2;
+        --no: #a3264f;
+        --no-soft: #fbe3ea;
+        --browsing: #1f5aa6;
+        --browsing-soft: #dde9fb;
+        color-scheme: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #12111c;
+          --surface: #1e1c2b;
+          --text: #efebe2;
+          --muted: #9e9cb0;
+          --border: #323044;
+          --accent: #b19fff;
+          --error: #fb8276;
+          --yes: #66d5ba;
+          --yes-soft: #0d382f;
+          --partly: #f2b766;
+          --partly-soft: #3d2a10;
+          --no: #f5a3ba;
+          --no-soft: #47172a;
+          --browsing: #94bff5;
+          --browsing-soft: #152a4a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 32px 16px 80px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        line-height: 1.2;
+      }
+      .status {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .status.failed {
+        color: var(--error);
+      }
+      .counts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+        margin: 24px 0 16px;
+        padding: 0;
+        list-style: none;
+      }
+      .counts b {
+        display: block;
+        font-size: 24px;
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
+      }
+      .counts span {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 20px;
+        padding: 12px 0;
+        border-block: 1px solid var(--border);
+        font-size: 14px;
+      }
+      .filters label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .response {
+        margin-top: 16px;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface);
+      }
+      .response.new {
+        box-shadow: inset 4px 0 0 var(--note);
+      }
+      .top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        font-size: 14px;
+      }
+      .when {
+        margin-right: auto;
+        color: var(--muted);
+      }
+      .tag {
+        padding: 1px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .tag.yes {
+        border-color: transparent;
+        background: var(--yes-soft);
+        color: var(--yes);
+      }
+      .tag.partly {
+        border-color: transparent;
+        background: var(--partly-soft);
+        color: var(--partly);
+      }
+      .tag.no {
+        border-color: transparent;
+        background: var(--no-soft);
+        color: var(--no);
+      }
+      .tag.browsing {
+        border-color: transparent;
+        background: var(--browsing-soft);
+        color: var(--browsing);
+      }
+      .words {
+        margin: 12px 0 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .none {
+        color: var(--muted);
+      }
+      .about {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 16px;
+        margin: 12px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+      .empty {
+        margin-top: 32px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Feedback</h1>
+      <p class="status" id="status" role="status">Loading…</p>
+      <ul class="counts" id="counts"></ul>
+      <div class="filters">
+        <label><input type="checkbox" id="written" /> Only those with something written</label>
+        <label><input type="checkbox" id="internal" /> Include the site's own testing</label>
+      </div>
+      <ol id="list"></ol>
+      <p class="empty" id="empty" hidden></p>
+    </main>
+    <script>
+      const EVERY_MS = 10000
+      const FOUND = { yes: 'Found it', partly: 'Found it partly', no: 'Did not find it', browsing: 'Just browsing' }
+      const ROLES = { undergraduate: 'Undergraduate', graduate: 'Graduate student', faculty_staff: 'Faculty or staff', alum: 'Alum', other: 'Other' }
+      const $ = (id) => document.getElementById(id)
+
+      let responses = []
+      let limit = 0
+      let read = null // when the responses were last read
+      let failed = false
+      let seen = null // the ids the page opened with: later ones are marked new
+      let drawn = ''
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag)
+        if (className) node.className = className
+        if (text != null) node.textContent = text
+        return node
+      }
+
+      function ago(then, now) {
+        const s = Math.max(0, Math.round((now - then) / 1000))
+        if (s < 60) return s < 5 ? 'just now' : `${s} seconds ago`
+        const m = Math.round(s / 60)
+        if (m < 60) return m === 1 ? 'a minute ago' : `${m} minutes ago`
+        const h = Math.round(m / 60)
+        if (h < 24) return h === 1 ? 'an hour ago' : `${h} hours ago`
+        const d = Math.round(h / 24)
+        return d === 1 ? 'yesterday' : `${d} days ago`
+      }
+
+      const clock = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+      // Where the visitor was, as a link to it: only ever a path on this site.
+      function place(context) {
+        const path = context.path
+        if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null
+        const a = el('a', null, decodeURIComponent((path + (context.search || '')).replace(/\+/g, ' ')))
+        a.href = path + (context.search || '')
+        a.target = '_blank'
+        a.rel = 'noreferrer'
+        return a
+      }
+
+      function card(r) {
+        const li = el('li', 'response' + (seen && !seen.has(r.id) ? ' new' : ''))
+        const top = el('div', 'top')
+        const when = el('time', 'when')
+        when.dateTime = r.created
+        when.dataset.at = r.created
+        when.title = `Started ${clock.format(new Date(r.created))}, last changed ${clock.format(new Date(r.updated))}`
+        top.append(when)
+        if (r.internal) top.append(el('span', 'tag', 'Own testing'))
+        if (r.role) top.append(el('span', 'tag', ROLES[r.role] || r.role))
+        if (r.found) top.append(el('span', 'tag ' + r.found, FOUND[r.found] || r.found))
+        li.append(top, r.text ? el('p', 'words', r.text) : el('p', 'words none', 'Nothing written.'))
+
+        const about = el('p', 'about')
+        if (r.email) {
+          const span = el('span', null, 'Reply to ')
+          if (/^[^\s@]+@[^\s@]+$/.test(r.email)) {
+            const a = el('a', null, r.email)
+            a.href = 'mailto:' + encodeURIComponent(r.email).replace(/%40/g, '@')
+            span.append(a)
+          } else span.append(r.email)
+          about.append(span)
+        }
+        const context = r.context || {}
+        let at = null
+        try {
+          at = place(context)
+        } catch {
+          at = null
+        }
+        if (at) {
+          const span = el('span', null, 'Was on ')
+          span.append(at)
+          about.append(span)
+        }
+        if (context.device) about.append(el('span', null, context.device === 'mobile' ? 'On a phone' : `On a ${context.device}`))
+        about.append(el('span', null, `#${r.id}`))
+        li.append(about)
+        return li
+      }
+
+      function times() {
+        const now = Date.now()
+        for (const node of document.querySelectorAll('[data-at]')) node.textContent = ago(new Date(node.dataset.at), now)
+        const status = $('status')
+        status.classList.toggle('failed', failed)
+        if (failed) status.textContent = read ? `Could not read the responses. These are from ${ago(read, now)}.` : 'Could not read the responses. Trying again.'
+        else if (read) status.textContent = `Reading as they arrive. Checked ${ago(read, now)}.`
+      }
+
+      function draw() {
+        const shown = responses.filter((r) => ($('internal').checked || !r.internal) && (!$('written').checked || r.text))
+        const key = JSON.stringify(shown)
+        if (key !== drawn) {
+          drawn = key
+          $('list').replaceChildren(...shown.map(card))
+          const count = (name) => shown.filter((r) => r.found === name).length
+          const counts = [
+            [shown.length, shown.length === 1 ? 'response' : 'responses'],
+            [shown.filter((r) => r.text).length, 'with something written'],
+            [count('yes'), 'found it'],
+            [count('partly'), 'partly'],
+            [count('no'), 'did not'],
+            [count('browsing'), 'browsing'],
+          ]
+          $('counts').replaceChildren(
+            ...counts.map(([n, label]) => {
+              const li = el('li')
+              li.append(el('b', null, String(n)), el('span', null, label))
+              return li
+            }),
+          )
+          const empty = $('empty')
+          empty.hidden = shown.length > 0 || !read
+          empty.textContent = responses.length ? 'None of the responses match.' : 'No responses yet.'
+          if (responses.length >= limit && limit) {
+            empty.hidden = false
+            empty.textContent = `These are the newest ${limit}. The rest are in the export.`
+          }
+        }
+        times()
+      }
+
+      async function load() {
+        if (document.hidden) return
+        try {
+          const answer = await fetch('/feedback/responses', { cache: 'no-store' })
+          if (!answer.ok) throw new Error(String(answer.status))
+          const body = await answer.json()
+          responses = body.responses
+          limit = body.limit
+          read = new Date()
+          failed = false
+          if (!seen) seen = new Set(responses.map((r) => r.id))
+        } catch {
+          failed = true
+        }
+        draw()
+      }
+
+      $('internal').addEventListener('change', draw)
+      $('written').addEventListener('change', draw)
+      document.addEventListener('visibilitychange', load)
+      setInterval(load, EVERY_MS)
+      setInterval(times, 1000)
+      load()
+    </script>
+  </body>
+</html>

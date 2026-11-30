@@ -213,3 +213,49 @@ def test_a_result_event_still_needs_a_known_project():
     assert querylog.report(event(**click), {"surg-2021-167"})[1] == "click"
     assert querylog.report(event(**click), set()) is None
     assert querylog.report(event(kind="answer", seq=1), set()) is None
+
+
+def test_the_latest_responses_are_newest_first(store, monkeypatch):
+    store.write(feedback.parse(part(found="yes", text="first")), None)
+    store.write(feedback.parse(json.dumps({"response": "another-response-id", "text": "second"}).encode()), None)
+    store.write(feedback.parse(json.dumps({"response": "a-third-response-id", "text": "third"}).encode()), None)
+    assert [r["text"] for r in store.latest()] == ["third", "second", "first"]
+    assert json.dumps(store.latest())  # as JSON can hold them
+    monkeypatch.setattr(feedback, "LATEST", 2)
+    assert [r["text"] for r in store.latest()] == ["third", "second"]
+
+
+def test_there_are_no_responses_before_the_table_exists(store):
+    assert store.latest() == []
+
+
+def test_responses_cannot_be_read_without_a_database(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert feedback.Feedback().latest() is None
+
+
+class Asked:
+    """A request with these headers, as much of one as app.refusal reads."""
+
+    def __init__(self, **headers):
+        self.headers = headers
+
+
+def basic(user: str, password: str) -> str:
+    import base64
+
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def test_the_responses_page_wants_the_key(monkeypatch):
+    import app
+
+    monkeypatch.delenv("FEEDBACK_KEY", raising=False)
+    assert app.refusal(Asked(authorization=basic("me", ""))).status_code == 404
+    monkeypatch.setenv("FEEDBACK_KEY", "a long pass: phrase é")
+    assert app.refusal(Asked()).status_code == 401
+    for wrong in (basic("me", "guess"), basic("me", ""), "Basic not-base64!", "Basic", "Bearer a long pass: phrase é", basic("a long pass", "phrase é")):
+        refused = app.refusal(Asked(authorization=wrong))
+        assert refused.status_code == 401 and "Basic" in refused.headers["www-authenticate"]
+    assert app.refusal(Asked(authorization=basic("me", "a long pass: phrase é"))) is None
+    assert app.refusal(Asked(authorization=basic("", "a long pass: phrase é"))) is None

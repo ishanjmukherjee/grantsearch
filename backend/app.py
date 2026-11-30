@@ -21,6 +21,12 @@
 - POST /api/feedback takes a part of a response to the feedback form (see
   feedback) and answers 204 once it is stored, 400 if it is not one, 429
   when too many are arriving, or 503 if it could not be stored.
+- GET /feedback serves a page of the responses to the feedback form
+  (feedback.html), and GET /feedback/responses the responses it shows, as
+  {"responses": [...], "limit": int}: the newest, newest first (see
+  feedback.Feedback.latest). Both want HTTP Basic authentication whose
+  password is the FEEDBACK_KEY environment variable, under any username, and
+  answer 404 where it is not set, so nothing is served without one.
 - GET /p/NUMBER serves the frontend's page with the project's title and a
   description in its head, for link previews.
 - GET / serves the frontend's page with the number of projects in the index
@@ -39,6 +45,9 @@ host.
 Usage: uv run uvicorn app:app [--reload]
 """
 
+import base64
+import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from html import escape
@@ -46,7 +55,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
@@ -56,6 +65,7 @@ import search
 from pipeline.disciplines import AREAS, IDS
 
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+FEEDBACK_PAGE = Path(__file__).with_name("feedback.html")
 SITE = "Prowl"
 DESCRIPTION_CHARS = 200
 CANONICAL_HOST = "prowl.nu"
@@ -195,6 +205,42 @@ def description(r: dict) -> str:
     x = next(x for x in r["records"] if x["kind"] in ("thesis", "paper"))
     what = f"{x['department']} honors thesis" if x["kind"] == "thesis" else "NURJ paper"
     return f"{what} by {names(x['students'])}, {x['year']}."
+
+
+PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
+
+
+def refusal(request: Request) -> Response | None:
+    """The answer to a request that may not read the feedback, or None for
+    one that may: one giving FEEDBACK_KEY as its Basic password."""
+    key = os.environ.get("FEEDBACK_KEY")
+    if not key:
+        return Response(status_code=404)
+    scheme, _, given = request.headers.get("authorization", "").partition(" ")
+    password = None
+    if scheme.lower() == "basic":
+        try:
+            password = base64.b64decode(given, validate=True).decode().partition(":")[2]
+        except ValueError:
+            pass
+    if password is None or not secrets.compare_digest(password.encode(), key.encode()):
+        return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Prowl feedback", charset="UTF-8"'})
+    return None
+
+
+@app.get("/feedback")
+def feedback_page(request: Request) -> Response:
+    return refusal(request) or HTMLResponse(FEEDBACK_PAGE.read_text(), headers=PRIVATE)
+
+
+@app.get("/feedback/responses")
+def feedback_responses(request: Request) -> Response:
+    if refused := refusal(request):
+        return refused
+    responses = app.state.feedback.latest()
+    if responses is None:
+        return Response(status_code=503, headers=PRIVATE)
+    return JSONResponse({"responses": responses, "limit": feedback.LATEST}, headers=PRIVATE)
 
 
 @app.get("/api/health")
