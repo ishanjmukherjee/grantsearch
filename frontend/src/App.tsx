@@ -670,15 +670,12 @@ function Feedback() {
   const pressedOutside = useRef(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [trap, setTrap] = useState('')
-  // Whether the backend has confirmed a tapped answer of this response.
-  const [saved, setSaved] = useState(false)
   const [state, setState] = useState<'writing' | 'empty' | 'sending' | 'failed' | 'sent'>('writing')
 
   function open(found?: Found) {
     let opened = draft
     if (!opened || state === 'sent') {
       opened = readDraft()
-      setSaved(false)
       setState('writing')
     }
     // Chosen for the visitor, to change or take back; sent only on Send.
@@ -701,9 +698,9 @@ function Feedback() {
     return next
   }
 
-  async function tap(change: { found: Found | null } | { role: Role | null }) {
+  function tap(change: { found: Found | null } | { role: Role | null }) {
     const { response } = edit(change)
-    if (await sendFeedback(response, change)) setSaved(true)
+    sendFeedback(response, change)
   }
 
   async function send(e: React.FormEvent) {
@@ -820,7 +817,7 @@ function Feedback() {
                       </p>
                     ) : (
                       <p className="note" role="status">
-                        {state === 'empty' ? 'There’s nothing to send yet.' : saved ? 'Your answers so far are saved.' : ''}
+                        {state === 'empty' && 'There’s nothing to send yet.'}
                       </p>
                     )}
                   </div>
