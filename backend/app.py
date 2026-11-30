@@ -159,7 +159,7 @@ async def give_feedback(request: Request) -> Response:
     if part is None:
         return Response(status_code=400)
     store = app.state.feedback
-    if not store.allow():
+    if not store.allow(len(body)):
         return Response(status_code=429)
     # A script that filled the trap is told what a visitor would be.
     if part is feedback.SPAM:

@@ -513,7 +513,9 @@ const FOLLOW_UP: Record<Found | 'unasked', { label: string; hint?: string }> = {
   browsing: { label: 'What was unclear or surprising?' },
   unasked: { label: 'What would you like us to know?' },
 }
-const MAX_FEEDBACK = 4000 // the most characters of text the backend keeps
+// The most characters of text and of email the backend keeps.
+const MAX_FEEDBACK = 20000
+const MAX_EMAIL = 1000
 // The field no visitor sees, which a script that fills every field fills.
 const TRAP = 'topic'
 
@@ -734,7 +736,7 @@ function Feedback() {
                       autoComplete="email"
                       autoCapitalize="off"
                       spellCheck={false}
-                      maxLength={254}
+                      maxLength={MAX_EMAIL}
                       value={draft.email}
                       onChange={(e) => edit({ email: e.target.value })}
                     />

@@ -41,7 +41,7 @@ def test_only_named_fields_are_set():
 
 def test_text_is_trimmed_cut_and_emptied():
     assert feedback.parse(part(text="  hi\x00 there \n"))["fields"] == {"text": "hi there"}
-    assert len(feedback.parse(part(text="é" * 5000))["fields"]["text"]) == feedback.MAX_TEXT
+    assert len(feedback.parse(part(text="é" * (feedback.MAX_TEXT + 1000)))["fields"]["text"]) == feedback.MAX_TEXT
     assert feedback.parse(part(text="   ", email=""))["fields"] == {"text": None, "email": None}
 
 
@@ -86,16 +86,36 @@ def test_a_filled_trap_is_spam():
     assert feedback.parse(part(found="yes", **{feedback.TRAP: ""})) is not feedback.SPAM
 
 
-def test_the_limits_bound_what_is_stored(monkeypatch):
+def test_the_parts_of_a_minute_are_bounded(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(feedback.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(feedback, "LIMITS", ((60, 3), (3600, 5)))
+    monkeypatch.setattr(feedback, "MAX_PARTS", 3)
     store = feedback.Feedback(url=None)
-    assert [store.allow() for _ in range(4)] == [True, True, True, False]
-    clock[0] += 60  # the next minute, with two left of the hour's five
-    assert [store.allow() for _ in range(3)] == [True, True, False]
-    clock[0] += 3600
-    assert store.allow()
+    assert [store.allow(10) for _ in range(4)] == [True, True, True, False]
+    clock[0] += 60
+    assert [store.allow(10) for _ in range(4)] == [True, True, True, False]
+
+
+def test_the_bytes_of_a_day_are_bounded(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(feedback.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(feedback, "MAX_BYTES", 250)
+    store = feedback.Feedback(url=None)
+    assert [store.allow(100), store.allow(100), store.allow(100)] == [True, True, False]
+    assert store.allow(50)  # a part refused is not counted, so a smaller one still fits
+    clock[0] += 3600  # the same day
+    assert not store.allow(1)
+    clock[0] += 86_400
+    assert store.allow(100)
+
+
+def test_the_largest_text_fits_in_a_part():
+    # As a browser sends it: UTF-8, in which a character the text box counts
+    # as one runs to three bytes.
+    sent = {"response": ID, "found": "no", "text": "字" * feedback.MAX_TEXT, "email": "x" * feedback.MAX_EMAIL, "path": "/", "search": "?q=" + "x" * feedback.MAX_SEARCH}
+    body = json.dumps(sent, ensure_ascii=False).encode()
+    assert len(body) <= feedback.MAX_BODY
+    assert len(feedback.parse(body)["fields"]["text"]) == feedback.MAX_TEXT
 
 
 def test_nothing_is_stored_without_a_database(monkeypatch):

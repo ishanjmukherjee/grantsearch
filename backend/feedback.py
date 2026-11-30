@@ -31,7 +31,7 @@ Unlike the query log, a response is written before its request is answered,
 so the form can say truthfully whether it was sent.
 
 The endpoint is open to anyone, so a part is checked field by field (parse),
-and LIMITS bounds how many are stored. The form has a field no visitor sees
+and MAX_PARTS and MAX_BYTES bound what is stored. The form has a field no visitor sees
 (TRAP); a part that fills it is from a script that fills every field, and is
 dropped while being told it was stored.
 
@@ -57,15 +57,18 @@ FOUND = ("yes", "partly", "no", "browsing")
 ROLES = ("undergraduate", "graduate", "faculty_staff", "alum", "other")
 FIELDS = ("found", "role", "text", "email")  # what a part may set
 TRAP = "topic"
-MAX_BODY = 20_000  # bytes of a part: MAX_TEXT characters can run to four bytes each
-MAX_TEXT = 4000  # characters, as the form's text box allows
-MAX_EMAIL = 254
+MAX_BODY = 100_000  # bytes of a part: MAX_TEXT characters can run to four bytes each
+MAX_TEXT = 20_000  # characters, as the form's text box allows
+MAX_EMAIL = 1000  # more than an address needs: the field takes whatever is typed
 MAX_PATH = 200
 MAX_SEARCH = 4000  # a query of the 2,000 characters the search accepts, encoded, and its filters
-# Parts stored in each window of seconds, over all visitors. A response is a
-# handful of parts, so these are far above what visitors send and bound what
-# a flood can write.
-LIMITS = ((60, 60), (86_400, 3000))
+# What is stored over all visitors: at most MAX_PARTS parts a minute, and
+# MAX_BYTES bytes of them a day. A response is a handful of parts of a few
+# hundred bytes, so both are far above what visitors send; the bytes bound
+# what a flood of the largest parts can write to the database's disk.
+MAX_PARTS = 600
+MAX_BYTES = 100_000_000
+MINUTE, DAY = 60, 86_400
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS feedback (
@@ -145,19 +148,20 @@ class Feedback:
         self.sha = os.environ.get("RAILWAY_GIT_COMMIT_SHA")
         self.lock = threading.Lock()
         self.made = False  # whether the table is known to exist
-        self.counts = [(0, 0)] * len(LIMITS)  # for each of LIMITS, the window being counted and the parts stored in it
+        self.parts = (0, 0)  # the minute being counted, and the parts stored in it
+        self.bytes = (0, 0)  # the day being counted, and the bytes of the parts stored in it
 
-    def allow(self) -> bool:
-        """Whether one more part fits in every one of LIMITS, counting it if so."""
+    def allow(self, size: int) -> bool:
+        """Whether one more part, of size bytes as sent, fits in this
+        minute's MAX_PARTS and this day's MAX_BYTES, counting it if so."""
         now = time.monotonic()
+        minute, day = int(now // MINUTE), int(now // DAY)
         with self.lock:
-            counts = []
-            for (seconds, most), (window, n) in zip(LIMITS, self.counts):
-                current = int(now // seconds)
-                counts.append((current, n + 1 if window == current else 1))
-                if counts[-1][1] > most:
-                    return False
-            self.counts = counts
+            parts = self.parts[1] + 1 if self.parts[0] == minute else 1
+            stored = self.bytes[1] + size if self.bytes[0] == day else size
+            if parts > MAX_PARTS or stored > MAX_BYTES:
+                return False
+            self.parts, self.bytes = (minute, parts), (day, stored)
             return True
 
     def write(self, part: dict, user_agent: str | None) -> bool:

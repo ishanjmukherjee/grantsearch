@@ -40,7 +40,7 @@ Every page has a Feedback button beside the wordmark, which opens a short form: 
 - Unlike the query log, a response is written before its request is answered, and the form tells the visitor if it could not be sent. Without `DATABASE_URL` nothing can be stored, so in development every Send fails unless it is set.
 - A response may hold an email address and whatever its writer chose to say, so the table is private, as the query log is: don't commit an export.
 - To read the responses, from a checkout linked to the Railway project: `railway ssh --service web python -m feedback export` prints them as JSON lines, with `--days N` for the last N days. `railway ssh --service web python -m feedback delete ID` removes the rows with those ids, as the export prints them.
-- The endpoint is open, so it keeps only the fields the form sends, each checked, stores at most 60 parts a minute and 3,000 a day over all visitors, and drops a part that fills the form's hidden field, which only a script would.
+- The endpoint is open, so it keeps only the fields the form sends, each checked, stores at most 600 parts a minute and 100 MB of them a day over all visitors, and drops a part that fills the form's hidden field, which only a script would.
 - `backend/test_feedback.py` checks all of this (`uv run --with pytest pytest test_feedback.py` in `backend/`); the checks of what is stored need a throwaway Postgres, which the file says how to start.
 
 ## Wordmark
