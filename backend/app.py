@@ -27,6 +27,10 @@
   feedback.Feedback.latest). Both want HTTP Basic authentication whose
   password is the FEEDBACK_KEY environment variable, under any username, and
   answer 404 where it is not set, so nothing is served without one.
+- GET /analytics serves a page of how the site is used (analytics.html), and
+  GET /analytics/summary?range=day|week|month|all&internal=1 the numbers it
+  shows (see analytics.summarize), under the same password. internal=1
+  counts the site's own testing too.
 - GET /p/NUMBER serves the frontend's page with the project's title and a
   description in its head, for link previews.
 - GET / serves the frontend's page with the number of projects in the index
@@ -59,6 +63,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
+import analytics
 import feedback
 import querylog
 import search
@@ -66,6 +71,7 @@ from pipeline.disciplines import AREAS, IDS
 
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 FEEDBACK_PAGE = Path(__file__).with_name("feedback.html")
+ANALYTICS_PAGE = Path(__file__).with_name("analytics.html")
 SITE = "Prowl"
 DESCRIPTION_CHARS = 200
 CANONICAL_HOST = "prowl.nu"
@@ -78,6 +84,8 @@ MAX_REPORT = 2000  # bytes of a browser's report; they run to about 200
 async def lifespan(app: FastAPI):
     app.state.index = index = search.Index()
     app.state.known = {r["id"] for p in index.projects for r in p["records"]} | {e["id"] for p in index.projects for e in p["entries"]}
+    # A project by the id of any of its records and listings, as events name it.
+    app.state.owner = {id: p for p in index.projects for id in [r["id"] for r in p["records"]] + [e["id"] for e in p["entries"]]}
     app.state.log = querylog.QueryLog()
     app.state.feedback = feedback.Feedback()
     yield
@@ -241,6 +249,31 @@ def feedback_responses(request: Request) -> Response:
     if responses is None:
         return Response(status_code=503, headers=PRIVATE)
     return JSONResponse({"responses": responses, "limit": feedback.LATEST}, headers=PRIVATE)
+
+
+def named(id) -> dict | None:
+    """The title and share number of the project an event names, as the
+    frontend shows a project whose sources print no title."""
+    p = app.state.owner.get(id)
+    if p is None:
+        return None
+    title = p["title"] or (f"Untitled Project: {p['made_title']}" if p["made_title"] else "Untitled Project")
+    return {"title": title, "number": p["share"]}
+
+
+@app.get("/analytics")
+def analytics_page(request: Request) -> Response:
+    return refusal(request) or HTMLResponse(ANALYTICS_PAGE.read_text(), headers=PRIVATE)
+
+
+@app.get("/analytics/summary")
+def analytics_summary(request: Request, span: Annotated[Literal["day", "week", "month", "all"], Query(alias="range")] = "week", internal: bool = False) -> Response:
+    if refused := refusal(request):
+        return refused
+    counted = analytics.summary(span, internal, named)
+    if counted is None:
+        return Response(status_code=503, headers=PRIVATE)
+    return JSONResponse(counted, headers=PRIVATE)
 
 
 @app.get("/api/health")

@@ -1,0 +1,546 @@
+<!doctype html>
+<!-- How the site is used, for whoever runs it: app serves this at /analytics
+     behind a password, and the page reads /analytics/summary every few
+     seconds. analytics (the module) says what each number counts. What
+     visitors searched for is only ever set as text. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Analytics — Prowl</title>
+    <style>
+      :root {
+        --bg: #fdfaf4;
+        --surface: #fffefb;
+        --text: #1d1b26;
+        --muted: #74665b;
+        --border: #e5dfd6;
+        --accent: #683cd2;
+        --track: #efeae1;
+        --error: #be2323;
+        color-scheme: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #12111c;
+          --surface: #1e1c2b;
+          --text: #efebe2;
+          --muted: #9e9cb0;
+          --border: #323044;
+          --accent: #b19fff;
+          --track: #2a283a;
+          --error: #fb8276;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 32px 16px 80px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 16px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        line-height: 1.2;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+      a {
+        color: var(--accent);
+      }
+      .status,
+      .hint {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .status.failed {
+        color: var(--error);
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 20px;
+        margin: 20px 0 0;
+        font-size: 14px;
+      }
+      .ranges {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 8px;
+        background: var(--track);
+      }
+      .ranges button {
+        padding: 4px 12px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        cursor: pointer;
+      }
+      .ranges button[aria-pressed="true"] {
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin: 20px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .tiles li,
+      section {
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface);
+      }
+      .tiles b {
+        display: block;
+        font-size: 28px;
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
+      }
+      .tiles span {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      section {
+        margin-top: 12px;
+        min-width: 0;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: 0 12px;
+      }
+      .plot {
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 140px;
+        margin-top: 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .plot .slot {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+      }
+      .plot .bar {
+        width: 100%;
+        max-width: 28px;
+        border-radius: 4px 4px 0 0;
+        background: var(--accent);
+      }
+      .plot .slot:hover .bar {
+        opacity: 0.75;
+      }
+      .axis {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      #tip {
+        position: fixed;
+        z-index: 1;
+        padding: 4px 8px;
+        border-radius: 6px;
+        background: var(--text);
+        color: var(--bg);
+        font-size: 13px;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+      th {
+        padding: 4px 0;
+        color: var(--muted);
+        font-weight: normal;
+        text-align: right;
+        white-space: nowrap;
+      }
+      td {
+        padding: 5px 0;
+        border-top: 1px solid var(--border);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      th:first-child,
+      td:first-child {
+        width: 100%;
+        padding-right: 12px;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      th + th,
+      td + td {
+        padding-left: 12px;
+      }
+      .meter {
+        display: grid;
+        grid-template-columns: max-content 1fr max-content;
+        align-items: center;
+        gap: 6px 10px;
+        font-size: 14px;
+      }
+      .meter i {
+        display: block;
+        height: 10px;
+        border-radius: 0 4px 4px 0;
+        background: var(--accent);
+      }
+      .meter span:nth-child(3n) {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      .none {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .facts {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: 14px;
+      }
+      .facts li + li {
+        margin-top: 4px;
+      }
+      .visit {
+        padding: 12px 0;
+        border-top: 1px solid var(--border);
+        font-size: 14px;
+      }
+      .visit:first-of-type {
+        border-top: 0;
+      }
+      .visit .when {
+        color: var(--muted);
+      }
+      .visit ol {
+        margin: 4px 0 0;
+        padding: 0 0 0 16px;
+        list-style: none;
+        overflow-wrap: anywhere;
+      }
+      .visit q {
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Analytics</h1>
+        <a href="/feedback">Feedback</a>
+      </header>
+      <p class="status" id="status" role="status">Loading…</p>
+      <div class="controls">
+        <div class="ranges" id="ranges" role="group" aria-label="Period">
+          <button type="button" data-range="day">24 hours</button>
+          <button type="button" data-range="week">7 days</button>
+          <button type="button" data-range="month">30 days</button>
+          <button type="button" data-range="all">All</button>
+        </div>
+        <label><input type="checkbox" id="internal" /> Include the site's own testing</label>
+      </div>
+      <ul class="tiles" id="tiles"></ul>
+      <section>
+        <h2 id="over-title">Visits per day</h2>
+        <p class="hint" id="devices"></p>
+        <div class="plot" id="plot"></div>
+        <div class="axis" id="axis"></div>
+      </section>
+      <div class="pair">
+        <section><h2>What people searched for</h2><div id="queries"></div></section>
+        <section><h2>Searches that found nothing</h2><div id="found-nothing"></div></section>
+        <section><h2>What people opened</h2><div id="opened"></div></section>
+        <section><h2>Searches nobody clicked on</h2><div id="unclicked"></div></section>
+        <section><h2>Where clicks landed</h2><div id="ranks"></div></section>
+        <section><h2>Sources people left for</h2><div id="left"></div></section>
+      </div>
+      <section><h2>The feedback question</h2><div id="ask"></div></section>
+      <section><h2>Recent visits</h2><div id="recent"></div></section>
+      <p class="hint">
+        Only visits that did something are counted: typed a search, changed a filter, clicked, or saw the feedback question. Crawlers open thousands of pages a day and do nothing else, and a
+        person who did the same cannot be told from them. A search counts once the visitor paused on it, clicked one of its results, or left.
+      </p>
+    </main>
+    <div id="tip" hidden></div>
+    <script>
+      const EVERY_MS = 10000
+      const FOUND = { yes: 'found it', partly: 'found it partly', no: 'did not find it', browsing: 'just browsing', unsaid: 'wrote without choosing' }
+      const SOURCES = { surg: 'SURG', expo: 'Expo', theses: 'Theses', nurj: 'NURJ', leopold: 'Leopold', symposium: 'Symposium' }
+      const CAUSES = { back: 'Shown after coming back from a link', wait: 'Shown after 20 seconds of results' }
+      const $ = (id) => document.getElementById(id)
+
+      let range = 'week'
+      let got = null
+      let read = null // when the numbers were last read
+      let failed = false
+      let drawn = ''
+      let asking = 0 // the latest request, so an older one's answer is dropped
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag)
+        if (className) node.className = className
+        if (text != null) node.textContent = text
+        return node
+      }
+
+      const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`
+      const percent = (x) => (x == null ? '–' : `${Math.round(x * 100)}%`)
+
+      function ago(then, now) {
+        const s = Math.max(0, Math.round((now - then) / 1000))
+        if (s < 60) return s < 5 ? 'just now' : `${s} seconds ago`
+        const m = Math.round(s / 60)
+        if (m < 60) return m === 1 ? 'a minute ago' : `${m} minutes ago`
+        const h = Math.round(m / 60)
+        if (h < 24) return h === 1 ? 'an hour ago' : `${h} hours ago`
+        const d = Math.round(h / 24)
+        return d === 1 ? 'yesterday' : `${d} days ago`
+      }
+
+      // The summary's times of day and days are Chicago's, as its clocks read.
+      const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+      const hourName = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', timeZone: 'UTC' })
+      const stamp = (at, hourly) => (hourly ? hourName : dayName).format(new Date(at + 'Z'))
+
+      function table(into, heads, rows, none) {
+        if (!rows.length) return into.replaceChildren(el('p', 'none', none))
+        const t = el('table')
+        const head = el('tr')
+        for (const h of heads) head.append(el('th', null, h))
+        t.append(head)
+        for (const row of rows) {
+          const tr = el('tr')
+          for (const cell of row) {
+            const td = el('td')
+            td.append(cell)
+            tr.append(td)
+          }
+          t.append(tr)
+        }
+        into.replaceChildren(t)
+      }
+
+      function meter(into, rows, none) {
+        const most = Math.max(0, ...rows.map((r) => r[1]))
+        if (!most) return into.replaceChildren(el('p', 'none', none))
+        const whole = rows.reduce((sum, r) => sum + r[1], 0)
+        const grid = el('div', 'meter')
+        for (const [name, n] of rows) {
+          const bar = el('span')
+          const fill = el('i')
+          fill.style.width = `${(n / most) * 100}%`
+          bar.append(fill)
+          grid.append(el('span', null, name), bar, el('span', null, `${n.toLocaleString()} · ${percent(n / whole)}`))
+        }
+        into.replaceChildren(grid)
+      }
+
+      function project(p) {
+        if (!p) return 'a project'
+        const a = el('a', null, p.title)
+        a.href = `/p/${p.number}`
+        a.target = '_blank'
+        a.rel = 'noreferrer'
+        return a
+      }
+
+      function line(t) {
+        const li = el('li')
+        if (t.kind === 'search') {
+          li.append('Searched ', el('q', null, t.q), t.total == null ? '' : `: ${plural(t.total, 'result', 'results')}`)
+        } else if (t.kind === 'click') {
+          li.append(t.link && t.link !== 'page' ? `Left for ${SOURCES[t.link] || t.link} from ` : 'Opened ', project(t.project), t.rank ? ` (result ${t.rank})` : '')
+        } else if (t.kind === 'expand') {
+          li.append('Read the abstract of ', project(t.project), t.rank ? ` (result ${t.rank})` : '')
+        } else if (t.kind === 'share') {
+          li.append('Shared ', project(t.project))
+        } else if (t.kind === 'ask') {
+          li.append('Was shown the feedback question')
+        } else if (t.kind === 'dismiss') {
+          li.append('Closed the feedback question')
+        } else if (t.kind === 'answer') {
+          const a = el('a', null, `response #${t.response}`)
+          a.href = '/feedback'
+          li.append(`Gave feedback${t.found ? ` (${FOUND[t.found] || t.found})` : ''}: `, a)
+        }
+        return li
+      }
+
+      function times() {
+        const now = Date.now()
+        for (const node of document.querySelectorAll('[data-at]')) node.textContent = ago(new Date(node.dataset.at), now)
+        const status = $('status')
+        status.classList.toggle('failed', failed)
+        if (failed) status.textContent = read ? `Could not read the log. These are from ${ago(read, now)}.` : 'Could not read the log. Trying again.'
+        else if (read) status.textContent = `Counting as they arrive. Checked ${ago(read, now)}.`
+      }
+
+      function draw() {
+        for (const b of $('ranges').children) b.setAttribute('aria-pressed', String(b.dataset.range === range))
+        const key = JSON.stringify(got)
+        if (got && key !== drawn) {
+          drawn = key
+          const tiles = [
+            [got.visits.toLocaleString(), got.visits === 1 ? 'visit that did something' : 'visits that did something'],
+            [got.searches.toLocaleString(), got.searches === 1 ? 'search settled on' : 'searches settled on'],
+            [percent(got.clicked), 'of searches led to a click'],
+            [percent(got.nothing), 'of searches found nothing'],
+            [got.ms == null ? '–' : `${got.ms} ms`, 'typical search time'],
+          ]
+          $('tiles').replaceChildren(
+            ...tiles.map(([n, label]) => {
+              const li = el('li')
+              li.append(el('b', null, n), el('span', null, label))
+              return li
+            }),
+          )
+
+          $('over-title').textContent = got.hourly ? 'Visits per hour' : 'Visits per day'
+          const most = Math.max(1, ...got.over.map((o) => o.visits))
+          $('plot').replaceChildren(
+            ...got.over.map((o) => {
+              const slot = el('div', 'slot')
+              slot.dataset.tip = `${stamp(o.at, got.hourly)}: ${plural(o.visits, 'visit', 'visits')}`
+              const bar = el('div', 'bar')
+              bar.style.height = `${(o.visits / most) * 100}%`
+              slot.append(bar)
+              return slot
+            }),
+          )
+          $('plot').setAttribute('role', 'img')
+          $('plot').setAttribute('aria-label', got.over.map((o) => `${stamp(o.at, got.hourly)}: ${o.visits}`).join(', '))
+          const ends = got.over.length ? [stamp(got.over[0].at, got.hourly), `most in one: ${most}`, stamp(got.over[got.over.length - 1].at, got.hourly)] : []
+          $('axis').replaceChildren(...ends.map((text) => el('span', null, text)))
+          const devices = Object.entries(got.devices).sort((a, b) => b[1] - a[1])
+          $('devices').textContent = devices.map(([name, n]) => `${name === 'mobile' ? 'Phone' : name[0].toUpperCase() + name.slice(1)} ${percent(n / got.visits)}`).join(' · ') + (devices.length ? '. Days are Chicago\'s.' : 'Days are Chicago\'s.')
+
+          const clicked = (q) => `${q.clicked} of ${q.searches}`
+          table($('queries'), ['Search', 'Visits', 'Clicked'], got.queries.map((q) => [q.q, q.visits, clicked(q)]), 'No searches in this period.')
+          table($('found-nothing'), ['Search', 'Visits'], got.found_nothing.map((q) => [q.q, q.visits]), 'Every search found something.')
+          table($('unclicked'), ['Search', 'Visits', 'Searches'], got.unclicked.map((q) => [q.q, q.visits, q.searches]), `No search made in ${got.unclicked_visits} or more visits went without a click.`)
+          table($('opened'), ['Project', 'Visits'], got.opened.map((p) => [project(p), p.visits]), 'No results were clicked in this period.')
+          meter($('ranks'), got.ranks.map((r) => [r.band, r.clicks]), 'No results were clicked in this period.')
+          meter($('left'), got.left.map((l) => [SOURCES[l.source] || l.source, l.clicks]), 'Nobody followed a link off the site in this period.')
+
+          const ask = got.ask
+          if (!ask.shown) $('ask').replaceChildren(el('p', 'none', 'Not shown to anyone in this period.'))
+          else {
+            const facts = el('ul', 'facts')
+            const outcome = (o) => `shown to ${plural(o.shown, 'visit', 'visits')}: ${o.answered} answered (${percent(o.answered / o.shown)}), ${o.closed} closed it, ${o.alone} left it alone`
+            facts.append(el('li', null, outcome(ask)[0].toUpperCase() + outcome(ask).slice(1) + '.'))
+            const found = Object.entries(ask.found)
+            if (found.length) facts.append(el('li', null, 'Answers: ' + found.map(([name, n]) => `${n} ${FOUND[name] || name}`).join(', ') + '.'))
+            for (const [cause, o] of Object.entries(ask.causes)) if (o.shown) facts.append(el('li', null, `${CAUSES[cause]}: ${outcome(o).replace('shown to ', '')}.`))
+            $('ask').replaceChildren(facts)
+          }
+
+          if (!got.recent.length) $('recent').replaceChildren(el('p', 'none', 'No visits searched in this period.'))
+          else
+            $('recent').replaceChildren(
+              ...got.recent.map((v) => {
+                const div = el('div', 'visit')
+                const when = el('span', 'when')
+                const time = el('span')
+                time.dataset.at = v.at
+                time.title = new Date(v.at).toLocaleString()
+                when.append(time, ` · ${v.device === 'mobile' ? 'phone' : v.device || 'unknown'}${v.internal ? ' · own testing' : ''}`)
+                const ol = el('ol')
+                ol.append(...v.story.map(line))
+                div.append(when, ol)
+                return div
+              }),
+            )
+        }
+        times()
+      }
+
+      async function load() {
+        if (document.hidden) return
+        const mine = ++asking
+        try {
+          const answer = await fetch(`/analytics/summary?range=${range}${$('internal').checked ? '&internal=1' : ''}`, { cache: 'no-store' })
+          if (!answer.ok) throw new Error(String(answer.status))
+          const body = await answer.json()
+          if (mine !== asking) return
+          got = body
+          read = new Date()
+          failed = false
+        } catch {
+          if (mine !== asking) return
+          failed = true
+        }
+        draw()
+      }
+
+      $('ranges').addEventListener('click', (e) => {
+        const chosen = e.target.dataset.range
+        if (!chosen) return
+        range = chosen
+        draw()
+        load()
+      })
+      $('internal').addEventListener('change', load)
+
+      const tip = $('tip')
+      $('plot').addEventListener('mousemove', (e) => {
+        const slot = e.target.closest('.slot')
+        tip.hidden = !slot
+        if (!slot) return
+        tip.textContent = slot.dataset.tip
+        tip.style.left = `${Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8)}px`
+        tip.style.top = `${e.clientY - 34}px`
+      })
+      $('plot').addEventListener('mouseleave', () => (tip.hidden = true))
+
+      document.addEventListener('visibilitychange', load)
+      setInterval(load, EVERY_MS)
+      setInterval(times, 1000)
+      load()
+    </script>
+  </body>
+</html>
