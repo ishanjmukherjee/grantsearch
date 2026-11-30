@@ -1458,7 +1458,10 @@ h2.section {
   background: color-mix(in srgb, var(--note) var(--note-tint), var(--bg));
 }
 
+/* What the card asks, first the question and then the text box's, and its
+   thanks: each in turn the card's first line. */
 .ask legend,
+.ask .answer label,
 .ask .thanks {
   margin: 0 0 10px;
   padding-right: 36px; /* clear of .close */

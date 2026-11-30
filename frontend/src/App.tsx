@@ -840,7 +840,6 @@ type Asking = {
   found: Found | null
   text: string
   state: 'asking' | 'writing' | 'sending' | 'failed' | 'sent' | 'closed'
-  saved: boolean // whether the backend has confirmed the tapped answer
 }
 
 // Where among the results the question goes: before the first that starts
@@ -862,7 +861,7 @@ function useAsk(ready: boolean, seq: number) {
   const [asking, setAsking] = useState<Asking | null>(null)
   const waiting = may && !asking
   const put = useCallback((cause: AskCause) => {
-    const fresh: Asking = { cause, slot: askSlot(), response: randomId(), found: null, text: '', state: 'asking', saved: false }
+    const fresh: Asking = { cause, slot: askSlot(), response: randomId(), found: null, text: '', state: 'asking' }
     setAsking((a) => a ?? fresh)
   }, [])
   useEffect(() => {
@@ -899,7 +898,7 @@ function useAsk(ready: boolean, seq: number) {
 function Ask({ asking, onChange }: { asking: Asking; onChange: (edit: Partial<Asking>) => void }) {
   const id = useId()
   const card = useRef<HTMLElement>(null)
-  const { cause, response, found, text, state, saved } = asking
+  const { cause, response, found, text, state } = asking
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -914,11 +913,11 @@ function Ask({ asking, onChange }: { asking: Asking; onChange: (edit: Partial<As
     return () => observer.disconnect()
   }, [cause])
 
-  async function answer(value: Found | null) {
+  function answer(value: Found | null) {
     if (!value) return
     onChange({ found: value, state: 'writing' })
     noteAsked(true)
-    if (await sendFeedback(response, { found: value })) onChange({ saved: true })
+    sendFeedback(response, { found: value })
   }
 
   async function send(e: React.FormEvent) {
@@ -951,41 +950,34 @@ function Ask({ asking, onChange }: { asking: Asking; onChange: (edit: Partial<As
           Thank you. Your feedback has been sent.
         </p>
       ) : (
-        <>
-          <p className="thanks" role="status">
-            {saved ? 'Thanks, that’s saved.' : 'Thanks.'}
-          </p>
-          <form onSubmit={send}>
-            <div className="answer">
-              <label htmlFor={`${id}-text`}>{ask.label}</label>
-              {ask.hint && (
-                <p id={`${id}-hint`} className="about">
-                  {ask.hint}
-                </p>
-              )}
-              <textarea
-                id={`${id}-text`}
-                aria-describedby={ask.hint ? `${id}-hint` : undefined}
-                rows={3}
-                maxLength={MAX_FEEDBACK}
-                value={text}
-                onChange={(e) => onChange({ text: e.target.value, state: state === 'sending' ? state : 'writing' })}
-              />
-            </div>
-            <div className="actions">
-              <button type="submit" className="send" aria-disabled={state === 'sending'}>
-                {state === 'sending' ? 'Sending…' : 'Send'}
-              </button>
-              {state === 'failed' ? (
-                <p className="note error" role="alert">
-                  Couldn’t send. What you wrote is still here. Try again in a moment.
-                </p>
-              ) : (
-                <p className="note">Optional.</p>
-              )}
-            </div>
-          </form>
-        </>
+        <form onSubmit={send}>
+          <div className="answer">
+            <label htmlFor={`${id}-text`}>{ask.label}</label>
+            {ask.hint && (
+              <p id={`${id}-hint`} className="about">
+                {ask.hint}
+              </p>
+            )}
+            <textarea
+              id={`${id}-text`}
+              aria-describedby={ask.hint ? `${id}-hint` : undefined}
+              rows={3}
+              maxLength={MAX_FEEDBACK}
+              value={text}
+              onChange={(e) => onChange({ text: e.target.value, state: state === 'sending' ? state : 'writing' })}
+            />
+          </div>
+          <div className="actions">
+            <button type="submit" className="send" aria-disabled={state === 'sending'}>
+              {state === 'sending' ? 'Sending…' : 'Send'}
+            </button>
+            {state === 'failed' && (
+              <p className="note error" role="alert">
+                Couldn’t send. What you wrote is still here. Try again in a moment.
+              </p>
+            )}
+          </div>
+        </form>
       )}
     </aside>
   )
