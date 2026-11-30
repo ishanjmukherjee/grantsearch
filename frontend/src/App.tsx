@@ -517,10 +517,11 @@ const ROLES = [
 type Role = (typeof ROLES)[number][0]
 // What the text box asks, which follows from whether the visitor found what
 // they were looking for: what they did or wanted, never what they might do.
-// A hint says only what the visitor could not know.
+// A hint adds what the question leaves out: a second thing worth telling,
+// or what the visitor could not know.
 const SEARCH_SENT = 'Your search is sent along, so describe what you wanted in your own words.'
 const FOLLOW_UP: Record<Found | 'unasked', { label: string; hint?: string }> = {
-  yes: { label: 'What did you come here to find?' },
+  yes: { label: 'What did you come here to find?', hint: 'And anything that was harder than it should have been.' },
   partly: { label: 'What were you hoping to find?', hint: SEARCH_SENT },
   no: { label: 'What were you hoping to find?', hint: SEARCH_SENT },
   browsing: { label: 'What was unclear or surprising?' },
