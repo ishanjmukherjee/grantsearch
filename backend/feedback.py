@@ -6,8 +6,10 @@ and the form says it could not send. Each row is one response:
 
 - response: the random id the browser gives a response when it starts one
   (see Feedback in frontend/src/App.tsx). The form sends a response in parts,
-  each tapped answer as it is given and then everything on Send, and every
-  part names this id, so the parts make one row.
+  each tapped answer as it is given, what is typed at each pause in the
+  typing, and then everything on Send, and every part names this id, so the
+  parts make one row. A row is therefore also what a visitor gave and then
+  left without pressing Send.
 - created, updated: when the first part and the latest arrived
 - visit, internal: as in the query log (see querylog), so a response can be
   read beside its tab's searches, and the site's own testing left out
@@ -63,10 +65,20 @@ MAX_EMAIL = 1000  # more than an address needs: the field takes whatever is type
 MAX_PATH = 200
 MAX_SEARCH = 4000  # a query of the 2,000 characters the search accepts, encoded, and its filters
 # What is stored over all visitors: at most MAX_PARTS parts a minute, and
-# MAX_BYTES bytes of them a day. A response is a handful of parts of a few
-# hundred bytes, so both are far above what visitors send; the bytes bound
-# what a flood of the largest parts can write to the database's disk.
-MAX_PARTS = 600
+# MAX_BYTES bytes of them a day.
+#
+# MAX_PARTS is sized for 150 people a minute finishing a response of the
+# usual length, as when a class is asked for feedback at once. Such a
+# response is about 13 parts: 2 tapped answers, about 8 of typing (the form
+# sends what is typed at each pause of 0.6 seconds, and 40 words at 40 words
+# a minute has about one such pause every 5 words), 2 of an email address,
+# and Send. 150 x 13 is 1,950; the half again above that is for slower
+# typists, who pause between more keys and so send more parts.
+#
+# The parts are a few hundred bytes each, so MAX_BYTES is far above what
+# visitors send; it bounds what a flood of the largest parts can write to
+# the database's disk.
+MAX_PARTS = 3000
 MAX_BYTES = 100_000_000
 MINUTE, DAY = 60, 86_400
 

@@ -1249,6 +1249,24 @@ h2.section {
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
 }
 
+/* On a phone the form is part of the page, under the header: over the page
+   it would hide the results it is about. */
+.feedback.in-page {
+  width: auto;
+  max-height: none;
+  margin: 0 0 20px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.feedback.in-page .sheet {
+  padding: 16px;
+}
+
+.feedback h2:focus {
+  outline: 0;
+}
+
 .feedback::backdrop {
   background: rgb(20 18 30 / 0.35);
 }
@@ -1500,14 +1518,5 @@ h2.section {
 @media (max-width: 560px) {
   .feedback-open {
     --height: 32px;
-  }
-
-  /* A sheet from the bottom edge, in reach of a thumb. */
-  .feedback {
-    width: 100vw;
-    max-width: 100vw;
-    margin: auto 0 0;
-    border-width: 1px 0 0;
-    border-radius: 16px 16px 0 0;
   }
 }
