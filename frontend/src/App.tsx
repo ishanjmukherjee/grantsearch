@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import filed from './disciplines.json'
 import wordmark from './wordmark.json'
 
@@ -228,13 +228,17 @@ function keep(key: string, value: string) {
   }
 }
 
+function randomId() {
+  // randomUUID needs a secure page, which a phone on the dev server lacks.
+  const bytes = () =>
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0'))
+  return crypto.randomUUID?.() ?? bytes().join('')
+}
+
 function visit() {
   let id = recall('visit')
   if (!id) {
-    // randomUUID needs a secure page, which a phone on the dev server lacks.
-    const bytes = () =>
-      Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0'))
-    id = crypto.randomUUID?.() ?? bytes().join('')
+    id = randomId()
     keep('visit', id)
   }
   return id
@@ -463,6 +467,7 @@ function Header({ lede }: { lede?: boolean }) {
           <Wordmark />
         </a>
       </h1>
+      <Feedback />
       {lede && (
         <p className="lede">
           {/* The index's size, rounded down to a hundred so that it holds
@@ -477,6 +482,290 @@ function Header({ lede }: { lede?: boolean }) {
         </p>
       )}
     </header>
+  )
+}
+
+// The feedback form's answers, as the backend's feedback names them and as
+// the form words them.
+const FOUND = [
+  ['yes', 'Yes'],
+  ['partly', 'Partly'],
+  ['no', 'No'],
+  ['browsing', 'Just looking around'],
+] as const
+type Found = (typeof FOUND)[number][0]
+const ROLES = [
+  ['undergraduate', 'Undergraduate'],
+  ['graduate', 'Graduate student'],
+  ['faculty_staff', 'Faculty or staff'],
+  ['alum', 'Alum'],
+  ['other', 'Someone else'],
+] as const
+type Role = (typeof ROLES)[number][0]
+// What the text box asks, which follows from whether the visitor found what
+// they were looking for: what they did or wanted, never what they might do.
+// A hint says only what the visitor could not know.
+const SEARCH_SENT = 'Your search is sent along, so describe what you wanted in your own words.'
+const FOLLOW_UP: Record<Found | 'unasked', { label: string; hint?: string }> = {
+  yes: { label: 'What did you come here to find?' },
+  partly: { label: 'What were you hoping to find?', hint: SEARCH_SENT },
+  no: { label: 'What were you hoping to find?', hint: SEARCH_SENT },
+  browsing: { label: 'What was unclear or surprising?' },
+  unasked: { label: 'What would you like us to know?' },
+}
+const MAX_FEEDBACK = 4000 // the most characters of text the backend keeps
+// The field no visitor sees, which a script that fills every field fills.
+const TRAP = 'topic'
+
+// A response to the feedback form while it is being written: its id, by
+// which the backend makes one row of the parts it is sent in, and its
+// answers. It is kept for the tab until it is sent, so closing the form or
+// reloading the page loses nothing.
+type Draft = { response: string; found: Found | null; role: Role | null; text: string; email: string }
+
+function readDraft(): Draft {
+  try {
+    const d = JSON.parse(recall('feedback') || 'null')
+    if (typeof d?.response === 'string')
+      return {
+        response: d.response,
+        found: FOUND.some(([v]) => v === d.found) ? d.found : null,
+        role: ROLES.some(([v]) => v === d.role) ? d.role : null,
+        text: typeof d.text === 'string' ? d.text : '',
+        email: typeof d.email === 'string' ? d.email : '',
+      }
+  } catch {
+    // Start a new one.
+  }
+  return { response: randomId(), found: null, role: null, text: '', email: '' }
+}
+
+// The parts of responses are sent one at a time, in the order given, so that
+// an answer sent earlier never arrives after one that replaces it.
+let feedbackSent: Promise<unknown> = Promise.resolve()
+
+// Sends a part of a response: the answers given, with where the visitor is.
+// Resolves to whether the backend stored it.
+function sendFeedback(response: string, answers: Partial<Omit<Draft, 'response'>> & { [TRAP]?: string }) {
+  const body = JSON.stringify({
+    response,
+    visit: visit(),
+    internal,
+    path: window.location.pathname,
+    search: window.location.search,
+    seq: shownSeq,
+    ...answers,
+  })
+  const sent = feedbackSent.then(async () => {
+    try {
+      // keepalive lets a tapped answer still arrive when the page is left.
+      const resp = await fetch('/api/feedback', { method: 'POST', body, keepalive: true })
+      return resp.ok
+    } catch {
+      return false
+    }
+  })
+  feedbackSent = sent
+  return sent
+}
+
+// One question of the form as a row of buttons, of which one may be chosen;
+// a second click on the chosen one takes the answer back, since none is owed.
+function Choice<T extends string>({
+  legend,
+  options,
+  value,
+  onChange,
+}: {
+  legend: string
+  options: readonly (readonly [T, string])[]
+  value: T | null
+  onChange: (value: T | null) => void
+}) {
+  const name = useId()
+  return (
+    <fieldset>
+      <legend>{legend}</legend>
+      <div className="choices">
+        {options.map(([v, label]) => (
+          <label key={v} className="choice">
+            <input
+              type="radio"
+              name={name}
+              checked={value === v}
+              onChange={() => onChange(v)}
+              onClick={() => value === v && onChange(null)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
+// The way to give feedback: a button beside the wordmark, and the form it
+// opens. Every answer is optional. A tapped answer is sent as it is given,
+// so one left at that still counts; Send sends everything, and the form
+// says whether that worked.
+function Feedback() {
+  const id = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  // Whether a press began on the backdrop: a drag that selects text may end
+  // there, and should not close the form.
+  const pressedOutside = useRef(false)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [trap, setTrap] = useState('')
+  // Whether the backend has confirmed a tapped answer of this response.
+  const [saved, setSaved] = useState(false)
+  const [state, setState] = useState<'writing' | 'empty' | 'sending' | 'failed' | 'sent'>('writing')
+
+  function open() {
+    if (!draft || state === 'sent') {
+      setDraft(readDraft())
+      setSaved(false)
+      setState('writing')
+    }
+    dialog.current!.showModal()
+  }
+
+  function edit(change: Partial<Draft>) {
+    const next = { ...draft!, ...change }
+    setDraft(next)
+    keep('feedback', JSON.stringify(next))
+    if (state !== 'sending') setState('writing')
+    return next
+  }
+
+  async function tap(change: { found: Found | null } | { role: Role | null }) {
+    const { response } = edit(change)
+    if (await sendFeedback(response, change)) setSaved(true)
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault()
+    if (state === 'sending') return
+    const { response, ...answers } = draft!
+    if (!answers.found && !answers.role && !answers.text.trim() && !answers.email.trim()) {
+      setState('empty')
+      return
+    }
+    setState('sending')
+    if (await sendFeedback(response, { ...answers, [TRAP]: trap })) {
+      keep('feedback', '')
+      setState('sent')
+    } else setState('failed')
+  }
+
+  const ask = FOLLOW_UP[draft?.found ?? 'unasked']
+  return (
+    <>
+      <button className="feedback-open" onClick={open}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-4.5 3.5V17H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" />
+        </svg>
+        Feedback
+      </button>
+      <dialog
+        ref={dialog}
+        className="feedback"
+        aria-labelledby={`${id}-title`}
+        onPointerDown={(e) => {
+          pressedOutside.current = e.target === dialog.current
+        }}
+        onClick={(e) => {
+          if (e.target === dialog.current && pressedOutside.current) dialog.current.close()
+        }}
+      >
+        {/* Fills the dialog, so that only the backdrop is the dialog itself. */}
+        <div className="sheet">
+          <button className="close" aria-label="Close" onClick={() => dialog.current!.close()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          {state === 'sent' ? (
+            <>
+              <h2 id={`${id}-title`}>Thank you</h2>
+              <p className="intro" role="status">
+                Your feedback has been sent.
+              </p>
+              <button className="send" onClick={() => dialog.current!.close()}>
+                Back to Prowl
+              </button>
+            </>
+          ) : (
+            draft && (
+              <>
+                <h2 id={`${id}-title`}>Feedback on Prowl</h2>
+                <p className="intro">Answer as much or as little as you like.</p>
+                <form onSubmit={send}>
+                  <Choice
+                    legend="Did you find what you were looking for?"
+                    options={FOUND}
+                    value={draft.found}
+                    onChange={(found) => tap({ found })}
+                  />
+                  <div className="answer">
+                    <label htmlFor={`${id}-text`}>{ask.label}</label>
+                    {ask.hint && (
+                      <p id={`${id}-hint`} className="about">
+                        {ask.hint}
+                      </p>
+                    )}
+                    <textarea
+                      id={`${id}-text`}
+                      aria-describedby={ask.hint ? `${id}-hint` : undefined}
+                      rows={4}
+                      maxLength={MAX_FEEDBACK}
+                      value={draft.text}
+                      onChange={(e) => edit({ text: e.target.value })}
+                    />
+                  </div>
+                  <Choice legend="Which describes you?" options={ROLES} value={draft.role} onChange={(role) => tap({ role })} />
+                  <div className="answer">
+                    <label htmlFor={`${id}-email`}>Email, if you would like a reply</label>
+                    {/* Not type="email", which refuses to send what is not
+                        an address: whatever is typed here is worth having. */}
+                    <input
+                      id={`${id}-email`}
+                      type="text"
+                      inputMode="email"
+                      autoComplete="email"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      maxLength={254}
+                      value={draft.email}
+                      onChange={(e) => edit({ email: e.target.value })}
+                    />
+                  </div>
+                  <div className="trap" aria-hidden="true">
+                    <label>
+                      Leave this empty
+                      <input name={TRAP} tabIndex={-1} autoComplete="off" value={trap} onChange={(e) => setTrap(e.target.value)} />
+                    </label>
+                  </div>
+                  <div className="actions">
+                    <button type="submit" className="send" aria-disabled={state === 'sending'}>
+                      {state === 'sending' ? 'Sending…' : 'Send'}
+                    </button>
+                    {state === 'failed' ? (
+                      <p className="note error" role="alert">
+                        Couldn’t send. What you wrote is still here. Try again in a moment.
+                      </p>
+                    ) : (
+                      <p className="note" role="status">
+                        {state === 'empty' ? 'There’s nothing to send yet.' : saved ? 'Your answers so far are saved.' : ''}
+                      </p>
+                    )}
+                  </div>
+                </form>
+              </>
+            )
+          )}
+        </div>
+      </dialog>
+    </>
   )
 }
 

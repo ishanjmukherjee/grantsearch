@@ -17,6 +17,9 @@
 - GET /api/health returns {"ok": true} once the index is loaded.
 - POST /api/event takes a browser's report of what a visitor did with a
   result (see querylog.report) and always answers 204.
+- POST /api/feedback takes a part of a response to the feedback form (see
+  feedback) and answers 204 once it is stored, 400 if it is not one, 429
+  when too many are arriving, or 503 if it could not be stored.
 - GET /p/NUMBER serves the frontend's page with the project's title and a
   description in its head, for link previews.
 - GET / serves the frontend's page with the number of projects in the index
@@ -43,8 +46,10 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
+import feedback
 import querylog
 import search
 from pipeline.disciplines import AREAS, IDS
@@ -63,6 +68,7 @@ async def lifespan(app: FastAPI):
     app.state.index = index = search.Index()
     app.state.known = {r["id"] for p in index.projects for r in p["records"]} | {e["id"] for p in index.projects for e in p["entries"]}
     app.state.log = querylog.QueryLog()
+    app.state.feedback = feedback.Feedback()
     yield
     app.state.log.close()
 
@@ -140,6 +146,26 @@ async def event(request: Request) -> Response:
         visit, kind, internal, data = found
         app.state.log.put(visit, kind, internal, request.headers.get("user-agent"), data)
     return Response(status_code=204)
+
+
+@app.post("/api/feedback", status_code=204)
+async def give_feedback(request: Request) -> Response:
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > feedback.MAX_BODY:
+            return Response(status_code=400)
+    part = feedback.parse(body)
+    if part is None:
+        return Response(status_code=400)
+    store = app.state.feedback
+    if not store.allow():
+        return Response(status_code=429)
+    # A script that filled the trap is told what a visitor would be.
+    if part is feedback.SPAM:
+        return Response(status_code=204)
+    stored = await run_in_threadpool(store.write, part, request.headers.get("user-agent"))
+    return Response(status_code=204 if stored else 503)
 
 
 def description(r: dict) -> str:

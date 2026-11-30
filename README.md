@@ -31,6 +31,18 @@ The site logs every search with the results it returned, every project page load
 - The app logs only when `DATABASE_URL` is set, which on Railway refers to the Postgres service's. The database has no public address, so it is read from inside the project.
 - To read the log, from a checkout linked to the Railway project: `railway ssh --service web python -m querylog export --days 7` prints it as JSON lines, and `railway connect Postgres` opens `psql` on it. Both go over SSH, so the machine's key must be registered with Railway first (`railway ssh keys add`).
 
+## Feedback
+
+Every page has a Feedback button beside the wordmark, which opens a short form: whether the visitor found what they were looking for, a text box whose question follows from that answer, which of a few roles describes them, and an email address if they want a reply. Every answer is optional. Responses go to one Postgres table (`feedback`, in the database the query log uses). `backend/feedback.py` describes each column, checks what arrives and writes the rows; `Feedback` in `frontend/src/App.tsx` is the form.
+
+- A response is sent in parts: each tapped answer as it is given, so that one left at that still counts, and everything on Send. The parts carry one random id and make one row. A response still being written is kept in the tab's `sessionStorage`, so closing the form or reloading loses nothing.
+- Each row carries the visit id and `internal` mark of the query log, and the page, search and `seq` the visitor was on, so a response can be read beside that tab's searches. No IP address, cookie or User-Agent is stored.
+- Unlike the query log, a response is written before its request is answered, and the form tells the visitor if it could not be sent. Without `DATABASE_URL` nothing can be stored, so in development every Send fails unless it is set.
+- A response may hold an email address and whatever its writer chose to say, so the table is private, as the query log is: don't commit an export.
+- To read the responses, from a checkout linked to the Railway project: `railway ssh --service web python -m feedback export` prints them as JSON lines, with `--days N` for the last N days. `railway ssh --service web python -m feedback delete ID` removes the rows with those ids, as the export prints them.
+- The endpoint is open, so it keeps only the fields the form sends, each checked, stores at most 60 parts a minute and 3,000 a day over all visitors, and drops a part that fills the form's hidden field, which only a script would.
+- `backend/test_feedback.py` checks all of this (`uv run --with pytest pytest test_feedback.py` in `backend/`); the checks of what is stored need a throwaway Postgres, which the file says how to start.
+
 ## Wordmark
 
 The site's name in the header is drawn, not set in a typeface. `design/wordmark/draw.py` draws the five letters as strokes of a broad-edged pen and writes their outline to `frontend/src/wordmark.json`, which the header renders as an SVG in the text colour (`Wordmark` in `frontend/src/App.tsx`).

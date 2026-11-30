@@ -16,6 +16,10 @@
   --leopold-soft: #fbe3ea;
   --error: #be2323;
   --mark: #ffcfa1;
+  /* A highlighter green kept for the way to give feedback alone, far in hue
+     from the Expo tags' teal. The same in both themes, under dark text. */
+  --note: #c8f53c;
+  --note-ink: #1d1b26;
   /* Between --text and --muted: abstracts stay readable but sit below titles. */
   --soft: color-mix(in srgb, var(--text) 60%, var(--muted));
   /* Fainter than --border, for rules between results. */
@@ -1184,4 +1188,274 @@ h2.section {
   color: var(--muted);
   opacity: 0.6;
   cursor: default;
+}
+
+/* The way to give feedback: a button level with the wordmark, at the
+   column's right edge, on every page. */
+.page header {
+  position: relative;
+}
+
+.feedback-open {
+  --height: 34px;
+  position: absolute;
+  top: calc((var(--wordmark) - var(--height)) / 2);
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--height);
+  border: 0;
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--note);
+  color: var(--note-ink);
+  font: inherit;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.feedback-open svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+@media (hover: hover) {
+  .feedback-open:hover {
+    background: color-mix(in srgb, var(--note) 88%, var(--note-ink));
+  }
+}
+
+/* The feedback form. The dialog itself has no padding: .sheet fills it, so
+   a click on the dialog is a click on the backdrop. */
+.feedback {
+  /* The chips' fill against the form's own surface, as in the list of
+     every discipline. */
+  --track: color-mix(in srgb, var(--text) 8%, var(--surface));
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+}
+
+.feedback::backdrop {
+  background: rgb(20 18 30 / 0.35);
+}
+
+.feedback .sheet {
+  position: relative;
+  padding: 22px 22px 20px;
+}
+
+.feedback h2 {
+  margin: 0;
+  padding-right: 32px; /* clear of .close */
+  font-size: var(--text-title);
+  line-height: 1.35;
+}
+
+.feedback .intro {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.feedback .close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.feedback .close svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.feedback .close:hover svg {
+  stroke: var(--text);
+}
+
+.feedback form {
+  display: grid;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.feedback fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.feedback legend,
+.feedback .answer label {
+  display: block;
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+
+.feedback .about {
+  margin: -4px 0 6px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A radio button drawn as a chip: the input lies over its label, unseen,
+   and takes the click and the keyboard. */
+.choice {
+  position: relative;
+  display: inline-flex;
+}
+
+.choice input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choice span {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  border-radius: 8px;
+  padding: 0 14px;
+  background: var(--track);
+  color: var(--text);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.choice input:checked + span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.choice input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .choice:hover input:not(:checked) + span {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent);
+  }
+}
+
+.feedback .answer textarea,
+.feedback .answer input {
+  display: block;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--text) 30%, var(--border));
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.feedback .answer textarea {
+  min-height: 4.5em;
+  resize: vertical;
+}
+
+.feedback .answer textarea:focus,
+.feedback .answer input:focus {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Out of sight and out of the tab order, but still a field to a script. */
+.feedback .trap {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.feedback .actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.feedback .send {
+  flex: none;
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 18px;
+  background: var(--accent);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.feedback .send[aria-disabled='true'] {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.feedback .intro + .send {
+  margin-top: 18px;
+}
+
+.feedback .note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.feedback .note.error {
+  color: var(--error);
+}
+
+@media (max-width: 560px) {
+  .feedback-open {
+    --height: 32px;
+  }
+
+  /* A sheet from the bottom edge, in reach of a thumb. */
+  .feedback {
+    width: 100vw;
+    max-width: 100vw;
+    margin: auto 0 0;
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+  }
 }
