@@ -42,9 +42,14 @@ without it (development, scripts) nothing is logged. Each row is
     back from a link they followed out of a result) or "wait" (a search's
     results had been on screen for a while)
 
+A search whose User-Agent is a bot's (see device) is not logged: crawlers
+that run the page's scripts load it hundreds of thousands of times a day,
+each load a search and a visit of its own. Whatever else a bot does is
+logged, as device "bot".
+
 Results update as a visitor types, so most searches are of a query half
-typed. Every one is logged, since each is a list of results someone may have
-seen; which were the query a visitor settled on is for the analysis to say
+typed. Every other one is logged, since each is a list of results someone
+may have seen; which were the query a visitor settled on is for the analysis to say
 (the last before a pause, a click or the visit's end). A request the next
 keystroke aborts still reaches the server, so shown says which results were
 really on screen: a search is seen if a later event of its visit names its
@@ -107,6 +112,9 @@ MOBILE = re.compile(r"Mobi|Android|iPhone|iPad")
 
 
 def device(user_agent: str | None) -> str:
+    """What a User-Agent says made a request: "bot" for none at all or one
+    with any of BOT's words, which crawlers, link previews and scripts name
+    themselves with; else "mobile" or "desktop"."""
     if not user_agent or BOT.search(user_agent):
         return "bot"
     return "mobile" if MOBILE.search(user_agent) else "desktop"
@@ -168,10 +176,12 @@ class QueryLog:
             self.thread.start()
 
     def put(self, visit: str | None, kind: str, internal: bool, user_agent: str | None, data: dict) -> None:
-        """Queue an event; dropped when logging is off or the queue is full."""
-        if not self.thread:
+        """Queue an event; dropped when logging is off, when it is a bot's
+        search, or when the queue is full."""
+        by = device(user_agent)
+        if not self.thread or (kind == "search" and by == "bot"):
             return
-        row = (datetime.now(UTC), visit, kind, internal, json.dumps(data | {"device": device(user_agent), "sha": self.sha}))
+        row = (datetime.now(UTC), visit, kind, internal, json.dumps(data | {"device": by, "sha": self.sha}))
         try:
             self.queue.put_nowait(row)
         except queue.Full:

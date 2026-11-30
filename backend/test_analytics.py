@@ -168,3 +168,17 @@ def test_only_the_visits_that_did_something_are_read():
 def test_nothing_is_read_without_a_database():
     assert analytics.read(None, None) is None
     assert analytics.read("postgresql://nobody@127.0.0.1:1/none", None) is None
+
+
+def test_a_bots_search_is_not_logged():
+    import querylog
+
+    log = querylog.QueryLog.__new__(querylog.QueryLog)
+    log.thread, log.sha, log.queue = object(), None, querylog.queue.Queue(10)
+    person = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"
+    for agent in (None, "", "Mozilla/5.0 (compatible; Googlebot/2.1)", "Mozilla/5.0 HeadlessChrome/130.0", "python-httpx/0.27"):
+        log.put("abcdefgh12345678", "search", False, agent, {"q": "coral"})
+    assert log.queue.empty()
+    log.put("abcdefgh12345678", "search", False, person, {"q": "coral"})
+    log.put("abcdefgh12345678", "project", False, "Mozilla/5.0 (compatible; Googlebot/2.1)", {"number": 1})
+    assert [(row[2], json.loads(row[4])["device"]) for row in (log.queue.get_nowait(), log.queue.get_nowait())] == [("search", "desktop"), ("project", "bot")]

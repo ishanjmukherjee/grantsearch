@@ -302,8 +302,8 @@
       <section><h2>The feedback question</h2><div id="ask"></div></section>
       <section><h2>Recent visits</h2><div id="recent"></div></section>
       <p class="hint">
-        Only visits that did something are counted: typed a search, changed a filter, clicked, or saw the feedback question. Crawlers open thousands of pages a day and do nothing else, and a
-        person who did the same cannot be told from them. A search counts once the visitor paused on it, clicked one of its results, or left.
+        Only visits that did something are counted: typed a search, changed a filter, clicked, or saw the feedback question. A search is not logged at all when its browser's User-Agent is
+        empty or contains bot, crawl, spider, slurp, preview, facebookexternalhit, curl, wget, python, httpx or headless.
       </p>
     </main>
     <div id="tip" hidden></div>

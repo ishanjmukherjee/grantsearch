@@ -1,0 +1,5 @@
+# Every filter and page of the search is an address of its own, and the
+# project pages (/p/NUMBER) already hold everything those lists do.
+User-agent: *
+Disallow: /?
+Disallow: /api/
