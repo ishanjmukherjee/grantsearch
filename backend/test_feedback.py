@@ -15,6 +15,7 @@ import os
 import pytest
 
 import feedback
+import querylog
 
 ID = "3f1c9a52-0b7e-4c1d-9a3e-5d2f8b6c7e10"
 
@@ -195,3 +196,20 @@ def test_export_and_delete(store, monkeypatch, capsys):
     feedback.delete([exported[1]["id"], 999])
     assert capsys.readouterr().out == f"Deleted 1 of 2: {exported[1]['id']}.\n"
     assert [r["text"] for r in rows(store)] == ["keep"]
+
+
+def event(**sent) -> bytes:
+    return json.dumps(sent).encode()
+
+
+def test_what_became_of_the_question_is_an_event():
+    sent = event(kind="ask", visit="abcdefgh12345678", internal=True, seq=4, cause="back", project="surg-2021-167", text="no")
+    assert querylog.report(sent, set()) == ("abcdefgh12345678", "ask", True, {"seq": 4, "cause": "back"})
+    assert querylog.report(event(kind="dismiss", seq="x", cause="bored"), set()) == (None, "dismiss", False, {"seq": None, "cause": None})
+
+
+def test_a_result_event_still_needs_a_known_project():
+    click = dict(kind="click", project="surg-2021-167", on="search", seq=1, rank=2, link="page")
+    assert querylog.report(event(**click), {"surg-2021-167"})[1] == "click"
+    assert querylog.report(event(**click), set()) is None
+    assert querylog.report(event(kind="answer", seq=1), set()) is None

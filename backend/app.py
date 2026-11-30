@@ -16,7 +16,8 @@
   project a share number leads to (see pipeline.share_ids), or 404.
 - GET /api/health returns {"ok": true} once the index is loaded.
 - POST /api/event takes a browser's report of what a visitor did with a
-  result (see querylog.report) and always answers 204.
+  result, or of what became of the feedback question (see querylog.report),
+  and always answers 204.
 - POST /api/feedback takes a part of a response to the feedback form (see
   feedback) and answers 204 once it is stored, 400 if it is not one, 429
   when too many are arriving, or 503 if it could not be stored.

@@ -291,7 +291,20 @@ function report(
   place: Place,
   more: { link?: string; record?: string } = {},
 ) {
-  const body = JSON.stringify({ kind, visit: visit(), internal, ...place, ...more })
+  beacon(JSON.stringify({ kind, visit: visit(), internal, ...place, ...more }))
+}
+
+// Why the feedback question was put: the visitor came back from a link they
+// followed out of a result, or a search's results had been on screen a while.
+type AskCause = 'back' | 'wait'
+
+// Tells the log what became of the feedback question: it came into view, or
+// the visitor closed it.
+function reportAsk(kind: 'ask' | 'dismiss', cause: AskCause) {
+  beacon(JSON.stringify({ kind, visit: visit(), internal, seq: shownSeq, cause }))
+}
+
+function beacon(body: string) {
   try {
     if (navigator.sendBeacon?.('/api/event', body)) return
   } catch {
@@ -571,6 +584,45 @@ function sendFeedback(response: string, answers: Partial<Omit<Draft, 'response'>
   return sent
 }
 
+// What this browser remembers of the feedback question, in localStorage:
+// when it last saw the question, and whether it has given feedback, by the
+// question or by the form. The question is put again only to one that has
+// given none, and not within ASK_AGAIN_MS of the last time.
+const ASK_AGAIN_MS = 12 * 7 * 24 * 60 * 60 * 1000
+// How long a search's results are on screen before the question is put.
+const ASK_WAIT_MS = 20000
+
+function readAsked(): { at: number; answered: boolean } | null {
+  try {
+    const a = JSON.parse(window.localStorage.getItem('asked') || 'null')
+    return typeof a?.at === 'number' ? { at: a.at, answered: a.answered === true } : null
+  } catch (e) {
+    // Unreadable as JSON, it is as if never asked; a browser that refuses
+    // storage is treated as just asked, since it would otherwise be asked
+    // on every page.
+    return e instanceof SyntaxError ? null : { at: Date.now(), answered: false }
+  }
+}
+
+function mayAsk() {
+  const asked = readAsked()
+  return !asked || (!asked.answered && Date.now() - asked.at > ASK_AGAIN_MS)
+}
+
+function noteAsked(answered: boolean) {
+  try {
+    const was = readAsked()?.answered ?? false
+    window.localStorage.setItem('asked', JSON.stringify({ at: Date.now(), answered: answered || was }))
+  } catch {
+    // Not remembered.
+  }
+}
+
+// Opens the feedback form from elsewhere on the page, with an answer to
+// whether the visitor found what they were looking for chosen if they have
+// chosen none: Feedback sets it while it is on the page.
+const feedbackForm: { open: (found?: Found) => void } = { open: () => {} }
+
 // One question of the form as a row of buttons, of which one may be chosen;
 // a second click on the chosen one takes the answer back, since none is owed.
 function Choice<T extends string>({
@@ -622,14 +674,24 @@ function Feedback() {
   const [saved, setSaved] = useState(false)
   const [state, setState] = useState<'writing' | 'empty' | 'sending' | 'failed' | 'sent'>('writing')
 
-  function open() {
-    if (!draft || state === 'sent') {
-      setDraft(readDraft())
+  function open(found?: Found) {
+    let opened = draft
+    if (!opened || state === 'sent') {
+      opened = readDraft()
       setSaved(false)
       setState('writing')
     }
+    // Chosen for the visitor, to change or take back; sent only on Send.
+    if (found && !opened.found) {
+      opened = { ...opened, found }
+      keep('feedback', JSON.stringify(opened))
+    }
+    setDraft(opened)
     dialog.current!.showModal()
   }
+  useEffect(() => {
+    feedbackForm.open = open
+  })
 
   function edit(change: Partial<Draft>) {
     const next = { ...draft!, ...change }
@@ -655,6 +717,7 @@ function Feedback() {
     setState('sending')
     if (await sendFeedback(response, { ...answers, [TRAP]: trap })) {
       keep('feedback', '')
+      noteAsked(true)
       setState('sent')
     } else setState('failed')
   }
@@ -662,7 +725,7 @@ function Feedback() {
   const ask = FOLLOW_UP[draft?.found ?? 'unasked']
   return (
     <>
-      <button className="feedback-open" onClick={open}>
+      <button className="feedback-open" onClick={() => open()}>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-4.5 3.5V17H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" />
         </svg>
@@ -768,6 +831,166 @@ function Feedback() {
         </div>
       </dialog>
     </>
+  )
+}
+
+// The feedback question as the search page puts it: why and where among the
+// results, the response it starts, and how far the visitor has got with it.
+type Asking = {
+  cause: AskCause
+  slot: number // the results before it
+  response: string
+  found: Found | null
+  text: string
+  state: 'asking' | 'writing' | 'sending' | 'failed' | 'sent' | 'closed'
+  saved: boolean // whether the backend has confirmed the tapped answer
+}
+
+// Where among the results the question goes: before the first that starts
+// below the window, so that nothing being read moves; after them all if
+// every one is in view.
+function askSlot() {
+  const results = [...document.querySelectorAll('main .result')]
+  const below = results.findIndex((el) => el.getBoundingClientRect().top > window.innerHeight)
+  return below === -1 ? results.length : below
+}
+
+// Puts the feedback question to a visitor, once, at a pause in their
+// search: when they come back from a link they followed out of a result, or
+// when a query's results (ready, numbered seq) have been on screen for
+// ASK_WAIT_MS. Never on arrival or while they type, and not at all to a
+// browser that mayAsk rules out.
+function useAsk(ready: boolean, seq: number) {
+  const [may] = useState(mayAsk)
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const waiting = may && !asking
+  const put = useCallback((cause: AskCause) => {
+    const fresh: Asking = { cause, slot: askSlot(), response: randomId(), found: null, text: '', state: 'asking', saved: false }
+    setAsking((a) => a ?? fresh)
+  }, [])
+  useEffect(() => {
+    if (!waiting || !ready) return
+    const timer = setTimeout(() => put('wait'), ASK_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [waiting, ready, seq, put])
+  useEffect(() => {
+    if (!waiting) return
+    let followed = false
+    const click = (e: MouseEvent) => {
+      if ((e.target as Element).closest?.('.result a[target="_blank"]')) followed = true
+    }
+    const back = () => {
+      if (followed && !document.hidden) put('back')
+    }
+    document.addEventListener('click', click)
+    document.addEventListener('auxclick', click)
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      document.removeEventListener('click', click)
+      document.removeEventListener('auxclick', click)
+      document.removeEventListener('visibilitychange', back)
+    }
+  }, [waiting, put])
+  const change = useCallback((edit: Partial<Asking>) => setAsking((a) => a && { ...a, ...edit }), [])
+  return [asking, change] as const
+}
+
+// The feedback question among the results. One tap answers it, and the
+// answer is sent then; the text box that follows is for whoever has more to
+// say. The log is told when it comes into view and if it is closed
+// unanswered, and the browser remembers both (see readAsked).
+function Ask({ asking, onChange }: { asking: Asking; onChange: (edit: Partial<Asking>) => void }) {
+  const id = useId()
+  const card = useRef<HTMLElement>(null)
+  const { cause, response, found, text, state, saved } = asking
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return
+        observer.disconnect()
+        reportAsk('ask', cause)
+        noteAsked(false)
+      },
+      { threshold: 0.5 },
+    )
+    observer.observe(card.current!)
+    return () => observer.disconnect()
+  }, [cause])
+
+  async function answer(value: Found | null) {
+    if (!value) return
+    onChange({ found: value, state: 'writing' })
+    noteAsked(true)
+    if (await sendFeedback(response, { found: value })) onChange({ saved: true })
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault()
+    if (state === 'sending') return
+    onChange({ state: 'sending' })
+    onChange({ state: (await sendFeedback(response, { found, text })) ? 'sent' : 'failed' })
+  }
+
+  const ask = FOLLOW_UP[found ?? 'unasked']
+  return (
+    <aside ref={card} className="ask" aria-label="Feedback">
+      <button
+        className="close"
+        aria-label="Close"
+        onClick={() => {
+          if (state === 'asking') reportAsk('dismiss', cause)
+          noteAsked(false)
+          onChange({ state: 'closed' })
+        }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+      {state === 'asking' ? (
+        <Choice legend="Did you find what you were looking for?" options={FOUND} value={found} onChange={answer} />
+      ) : state === 'sent' ? (
+        <p className="thanks" role="status">
+          Thank you. Your feedback has been sent.
+        </p>
+      ) : (
+        <>
+          <p className="thanks" role="status">
+            {saved ? 'Thanks, that’s saved.' : 'Thanks.'}
+          </p>
+          <form onSubmit={send}>
+            <div className="answer">
+              <label htmlFor={`${id}-text`}>{ask.label}</label>
+              {ask.hint && (
+                <p id={`${id}-hint`} className="about">
+                  {ask.hint}
+                </p>
+              )}
+              <textarea
+                id={`${id}-text`}
+                aria-describedby={ask.hint ? `${id}-hint` : undefined}
+                rows={3}
+                maxLength={MAX_FEEDBACK}
+                value={text}
+                onChange={(e) => onChange({ text: e.target.value, state: state === 'sending' ? state : 'writing' })}
+              />
+            </div>
+            <div className="actions">
+              <button type="submit" className="send" aria-disabled={state === 'sending'}>
+                {state === 'sending' ? 'Sending…' : 'Send'}
+              </button>
+              {state === 'failed' ? (
+                <p className="note error" role="alert">
+                  Couldn’t send. What you wrote is still here. Try again in a moment.
+                </p>
+              ) : (
+                <p className="note">Optional.</p>
+              )}
+            </div>
+          </form>
+        </>
+      )}
+    </aside>
   )
 }
 
@@ -946,6 +1169,9 @@ function Search() {
     }
   }, [q, sources, from, to, disciplines, page])
 
+  // The feedback question, once it is put, and how many results come before it.
+  const [asking, changeAsking] = useAsk(results !== null && total > 0 && q.trim() !== '', listed.seq)
+  const askAt = asking && asking.state !== 'closed' && results ? Math.min(asking.slot, results.length) : -1
   const pages = Math.ceil(total / PAGE)
   const length = q.trim().length
   const toggled = (id: string) => (disciplines.includes(id) ? disciplines.filter((d) => d !== id) : [...disciplines, id])
@@ -1015,13 +1241,18 @@ function Search() {
         )}
         {error && <p className="notice error">{error}</p>}
         {results !== null && total === 0 && !error && (
-          <p className="notice">No projects match. Try different words or widen the filters.</p>
+          <p className="notice">
+            No projects match. Try different words or widen the filters, or{' '}
+            <button onClick={() => feedbackForm.open('no')}>tell us what you were looking for</button>.
+          </p>
         )}
         <Quotes.Provider value={quotes}>
           <Filter.Provider value={filter}>
-            {results?.map((p, i) => (
-              <Result key={p.id} project={p} place={{ on: 'search', seq: listed.seq, rank: listed.offset + i + 1 }} />
-            ))}
+            {results?.flatMap((p, i) => [
+              i === askAt && <Ask key="ask" asking={asking!} onChange={changeAsking} />,
+              <Result key={p.id} project={p} place={{ on: 'search', seq: listed.seq, rank: listed.offset + i + 1 }} />,
+            ])}
+            {results && askAt === results.length && <Ask key="ask" asking={asking!} onChange={changeAsking} />}
           </Filter.Provider>
         </Quotes.Provider>
         {pages > 1 && <Pager page={page} pages={pages} href={(n) => searchUrl(query, n)} onGo={goTo} />}

@@ -8,8 +8,12 @@ without it (development, scripts) nothing is logged. Each row is
   frontend/src/App.tsx), kept in the tab's sessionStorage, so it links one
   tab's searches and clicks and ends when the tab closes. None for a request
   the frontend did not make, such as a script's or a crawler's.
-- kind: "search", "project" (a project page was loaded), or what the visitor
-  did with a result: "click", "expand" (opened a clamped abstract) or "share"
+- kind: "search", "project" (a project page was loaded), what the visitor
+  did with a result: "click", "expand" (opened a clamped abstract) or
+  "share", or what became of the feedback question the search page puts to
+  a visitor (see Ask in frontend/src/App.tsx): "ask" (it came into view) or
+  "dismiss" (the visitor closed it). An answer to it is a row of the
+  feedback table (see feedback) with the same visit.
 - internal: the visitor marked their browser as the site's own (opening
   /?internal=1 once sets it, /?internal=0 clears it), so that building and
   testing the site can be left out of what visitors do
@@ -33,6 +37,10 @@ without it (development, scripts) nothing is logged. Each row is
     click adds link, "page" for the title, which opens the project's page,
     or else the source a link leaves the site for, and record, the record or
     listing the link is for. An expand adds record, the abstract's.
+  - ask, dismiss: seq (the number of the search whose results were on
+    screen) and cause, why the question was put: "back" (the visitor came
+    back from a link they followed out of a result) or "wait" (a search's
+    results had been on screen for a while)
 
 Results update as a visitor types, so most searches are of a query half
 typed. Every one is logged, since each is a list of results someone may have
@@ -68,7 +76,9 @@ import threading
 import time
 from datetime import UTC, datetime
 
-KINDS = ("click", "expand", "share")  # what a browser may report; the server writes the others
+KINDS = ("click", "expand", "share")  # what a browser may report of a result; the server writes search and project
+ASKS = ("ask", "dismiss")  # what a browser may report of the feedback question
+ASK_CAUSES = ("back", "wait")
 PLACES = ("search", "project", "similar")
 MAX_QUEUE = 10_000
 BATCH = 500
@@ -115,15 +125,22 @@ def number(value) -> int | None:
 
 
 def report(body: bytes, known: set[str]) -> tuple[str | None, str, bool, dict] | None:
-    """A browser's report of what a visitor did with a result, as put() takes
-    it, or None when it is not one: the endpoint is open to anyone, so only
-    the fields above are kept, each checked, and the project and record must
-    be among known, the ids of the site's records and listings."""
+    """A browser's report of what a visitor did with a result, or of what
+    became of the feedback question, as put() takes it, or None when it is
+    neither: the endpoint is open to anyone, so only the fields above are
+    kept, each checked, and a result's project and record must be among
+    known, the ids of the site's records and listings."""
     try:
         sent = json.loads(body)
     except ValueError:
         return None
-    if not isinstance(sent, dict) or sent.get("kind") not in KINDS:
+    if not isinstance(sent, dict):
+        return None
+    if sent.get("kind") in ASKS:
+        cause = sent.get("cause")
+        data = {"seq": number(sent.get("seq")), "cause": cause if cause in ASK_CAUSES else None}
+        return visit(sent.get("visit")), sent["kind"], sent.get("internal") is True, data
+    if sent.get("kind") not in KINDS:
         return None
     if not isinstance(sent.get("project"), str) or sent["project"] not in known or sent.get("on") not in PLACES:
         return None

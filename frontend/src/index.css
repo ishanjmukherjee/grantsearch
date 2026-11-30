@@ -20,6 +20,7 @@
      from the Expo tags' teal. The same in both themes, under dark text. */
   --note: #c8f53c;
   --note-ink: #1d1b26;
+  --note-tint: 32%; /* how much of --note the question's card has */
   /* Between --text and --muted: abstracts stay readable but sit below titles. */
   --soft: color-mix(in srgb, var(--text) 60%, var(--muted));
   /* Fainter than --border, for rules between results. */
@@ -64,6 +65,7 @@
     --error: #fb8276;
     --mark: #f9b786;
     --pill: var(--accent-soft);
+    --note-tint: 14%;
     --pill-shadow: none;
   }
 }
@@ -1269,7 +1271,7 @@ h2.section {
   font-size: var(--text-meta);
 }
 
-.feedback .close {
+:is(.feedback, .ask) .close {
   position: absolute;
   top: 10px;
   right: 10px;
@@ -1283,7 +1285,7 @@ h2.section {
   cursor: pointer;
 }
 
-.feedback .close svg {
+:is(.feedback, .ask) .close svg {
   width: 20px;
   height: 20px;
   fill: none;
@@ -1292,25 +1294,25 @@ h2.section {
   stroke-linecap: round;
 }
 
-.feedback .close:hover svg {
+:is(.feedback, .ask) .close:hover svg {
   stroke: var(--text);
 }
 
-.feedback form {
+:is(.feedback, .ask) form {
   display: grid;
   gap: 18px;
   margin-top: 18px;
 }
 
-.feedback fieldset {
+:is(.feedback, .ask) fieldset {
   min-width: 0;
   margin: 0;
   border: 0;
   padding: 0;
 }
 
-.feedback legend,
-.feedback .answer label {
+:is(.feedback, .ask) legend,
+:is(.feedback, .ask) .answer label {
   display: block;
   margin-bottom: 6px;
   padding: 0;
@@ -1318,7 +1320,7 @@ h2.section {
   font-weight: 600;
 }
 
-.feedback .about {
+:is(.feedback, .ask) .about {
   margin: -4px 0 6px;
   color: var(--muted);
   font-size: var(--text-meta);
@@ -1374,8 +1376,8 @@ h2.section {
   }
 }
 
-.feedback .answer textarea,
-.feedback .answer input {
+:is(.feedback, .ask) .answer textarea,
+:is(.feedback, .ask) .answer input {
   display: block;
   width: 100%;
   border: 1px solid color-mix(in srgb, var(--text) 30%, var(--border));
@@ -1386,13 +1388,13 @@ h2.section {
   font: inherit;
 }
 
-.feedback .answer textarea {
+:is(.feedback, .ask) .answer textarea {
   min-height: 4.5em;
   resize: vertical;
 }
 
-.feedback .answer textarea:focus,
-.feedback .answer input:focus {
+:is(.feedback, .ask) .answer textarea:focus,
+:is(.feedback, .ask) .answer input:focus {
   outline: 0;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -1407,13 +1409,13 @@ h2.section {
   overflow: hidden;
 }
 
-.feedback .actions {
+:is(.feedback, .ask) .actions {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.feedback .send {
+:is(.feedback, .ask) .send {
   flex: none;
   height: 40px;
   border: 0;
@@ -1426,7 +1428,7 @@ h2.section {
   cursor: pointer;
 }
 
-.feedback .send[aria-disabled='true'] {
+:is(.feedback, .ask) .send[aria-disabled='true'] {
   opacity: 0.7;
   cursor: default;
 }
@@ -1435,14 +1437,61 @@ h2.section {
   margin-top: 18px;
 }
 
-.feedback .note {
+:is(.feedback, .ask) .note {
   margin: 0;
   color: var(--muted);
   font-size: var(--text-small);
 }
 
-.feedback .note.error {
+:is(.feedback, .ask) .note.error {
   color: var(--error);
+}
+
+/* The feedback question among the results: a card in the tint of the
+   button, its chips white against it. */
+.ask {
+  --track: var(--surface);
+  position: relative;
+  margin: 4px 0 20px;
+  border-radius: 12px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--note) var(--note-tint), var(--bg));
+}
+
+.ask legend,
+.ask .thanks {
+  margin: 0 0 10px;
+  padding-right: 36px; /* clear of .close */
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.ask .thanks:last-child {
+  margin: 0;
+}
+
+.ask .choice span {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.ask form {
+  gap: 12px;
+  margin-top: 0;
+}
+
+.ask .close {
+  top: 6px;
+  right: 6px;
+}
+
+/* A link in a notice's sentence that acts on the page. */
+.notice button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 
 @media (max-width: 560px) {
