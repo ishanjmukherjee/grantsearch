@@ -674,8 +674,8 @@ h1 a {
   color: var(--error);
 }
 
-/* The heading of a tier of results: how many of the disciplines chosen its
-   projects are filed under, and how many projects that is. */
+/* The heading of a part of the results, those filed under all the
+   disciplines chosen or the rest, with how many projects that is. */
 .tier {
   margin: 28px 0 0;
   padding-bottom: 8px;

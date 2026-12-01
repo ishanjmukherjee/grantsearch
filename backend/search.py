@@ -54,13 +54,17 @@ filed under any of those chosen, as several sources keep the projects any of
 them has a record of. Unlike the source and year filters they are
 applied to the finished ranking, so choosing one drops results without
 reordering those left. Choosing several puts first the projects filed under
-all of them, then those under one fewer, and so on down to one, each tier in
-the ranking's order, and the search says how many projects each tier holds
-(see tiers): someone who chooses Music and Mathematics may want work that is
-both, and most pairs of disciplines share few projects or none, so the rest
-follow rather than leaving the page empty. What is chosen is a list of
-choices, each a discipline or a whole area; a project meets an area by
-being filed under any of its disciplines. A search also says which disciplines to offer: those of
+all of them, then the rest, each part in the ranking's order, and the search
+says how many projects each part holds (see parts): someone who chooses Music
+and Mathematics may want work that is both, and most pairs of disciplines
+share few projects or none, so the rest follow rather than leaving the page
+empty. A query's ranking is otherwise left alone: how many of the chosen
+disciplines a project is filed under says less than how well it matches.
+With no query there is no such ranking, and the rest are ordered by how many
+of those chosen they are filed under, the most first, and then as browsing
+orders them. What is chosen is a list of choices, each a discipline or a
+whole area; a project meets an area by being filed under any of its
+disciplines. A search also says which disciplines to offer: those of
 its first FACET_N results before any discipline is chosen, the commonest
 first and, of two as common, the one met first. Choosing a discipline thus
 leaves the others on offer. With no query the disciplines are counted over every
@@ -489,11 +493,11 @@ class Index:
         n: int = 20,
         offset: int = 0,
         chosen: tuple[tuple[str, ...], ...] = (),
-    ) -> tuple[list[dict], int, list[str], list[str], list[dict]]:
+    ) -> tuple[list[dict], int, list[str], list[str], dict | None]:
         """The n projects after the first offset matching the filters, ranked
         for the query, or in browse order when it is empty; how many match in
-        all; the disciplines to offer; the empty ones; and the tiers
-        the results are in (see the module docstring and tiers). sources is the source filters to keep, any of them; empty
+        all; the disciplines to offer; the empty ones; and the parts
+        the results are in (see the module docstring and parts). sources is the source filters to keep, any of them; empty
         keeps every source. The sources and years keep a project with a record
         that meets both: a grant from one year and a paper from another is not
         a grant from the paper's year. chosen is the choices of
@@ -501,9 +505,9 @@ class Index:
         projects that meet any; empty keeps every project."""
         choices = tuple(tuple(disciplines.IDS.index(d) for d in choice) for choice in chosen)
 
-        def page(ranked: list[int], offered: list[str]) -> tuple[list[dict], int, list[str], list[str], list[dict]]:
+        def page(ranked: list[int], offered: list[str], browsing: bool = False) -> tuple[list[dict], int, list[str], list[str], dict | None]:
             empty = self.empty(ranked)
-            ranked, held = tiers(self.filed, choices, ranked)
+            ranked, held = parts(self.filed, choices, ranked, browsing)
             return [self.projects[i] for i in ranked[offset : offset + n]], len(ranked), offered, empty, held
 
         kept = {s for f in sources for s in FILTERS[f]}
@@ -521,7 +525,7 @@ class Index:
             query = re.sub(f"[{QUOTE_MARKS}]", " ", query)
         if not query.strip():
             order = [i for i in self.browse_orders[frozenset(sources)] if keep[i]]
-            return page(order, self.offered(order, main=True))
+            return page(order, self.offered(order, main=True), browsing=True)
         # The tokenizer drops stopwords and one-character words, which can
         # leave nothing to score ("a", "the"); the dense side still ranks.
         tokens = tokenize([query])[0]
@@ -547,21 +551,21 @@ class Index:
         return page(ranked, self.offered(ranked[:FACET_N]))
 
 
-def tiers(filed: np.ndarray, choices: tuple[tuple[int, ...], ...], ranked: list[int]) -> tuple[list[int], list[dict]]:
+def parts(filed: np.ndarray, choices: tuple[tuple[int, ...], ...], ranked: list[int], by_match: bool) -> tuple[list[int], dict | None]:
     """The projects of ranked that meet any of the choices, each the columns
-    of filed (projects by disciplines) that meet it, those meeting more of
-    them first and otherwise in ranked's order; and, for two choices or more,
-    how many meet each number of them, the most first, as {"under", "total"}:
-    always the tier of them all, which may hold none, and each lesser one
-    that holds any."""
+    of filed (projects by disciplines) that meet it: those that meet them all
+    first, then the rest, each part in ranked's order, or with by_match the
+    rest by how many they meet, the most first. And, for two choices or
+    more, {"of", "all", "any"}: how many choices there are, how many projects
+    meet them all, and how many are the rest; None for fewer."""
     if not choices:
-        return ranked, []
+        return ranked, None
     met = np.sum([filed[:, list(columns)].any(axis=1) for columns in choices], axis=0)
-    kept = sorted((i for i in ranked if met[i]), key=lambda i: -met[i])
-    if len(choices) < 2:
-        return kept, []
-    held = np.bincount(met[kept], minlength=len(choices) + 1) if kept else np.zeros(len(choices) + 1, dtype=int)
-    return kept, [{"under": k, "total": int(held[k])} for k in range(len(choices), 0, -1) if k == len(choices) or held[k]]
+    every = [i for i in ranked if met[i] == len(choices)]
+    rest = [i for i in ranked if 0 < met[i] < len(choices)]
+    if by_match:
+        rest.sort(key=lambda i: -met[i])
+    return every + rest, {"of": len(choices), "all": len(every), "any": len(rest)} if len(choices) > 1 else None
 
 
 def main() -> None:

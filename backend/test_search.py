@@ -1,4 +1,4 @@
-"""Checks of how the search orders results by the disciplines chosen (see search.tiers).
+"""Checks of how the search orders results by the disciplines chosen (see search.parts).
 
 Usage: uv run --with pytest pytest test_search.py
 """
@@ -22,32 +22,33 @@ RANKED = [0, 1, 2, 3, 4]
 
 
 def test_no_choice_keeps_the_ranking():
-    assert search.tiers(FILED, (), RANKED) == (RANKED, [])
+    assert search.parts(FILED, (), RANKED, False) == (RANKED, None)
 
 
 def test_one_choice_only_narrows():
-    assert search.tiers(FILED, ((0,),), RANKED) == ([0, 1, 3], [])
+    assert search.parts(FILED, ((0,),), RANKED, False) == ([0, 1, 3], None)
 
 
 def test_two_choices_put_both_first_then_either():
-    assert search.tiers(FILED, ((0,), (1,)), RANKED) == ([1, 3, 0, 4], [{"under": 2, "total": 2}, {"under": 1, "total": 2}])
+    assert search.parts(FILED, ((0,), (1,)), RANKED, False) == ([1, 3, 0, 4], {"of": 2, "all": 2, "any": 2})
 
 
-def test_an_empty_first_tier_is_still_told():
+def test_none_under_all_is_still_told():
     filed = FILED[[0, 2, 4]]
-    assert search.tiers(filed, ((0,), (2,)), [0, 1, 2]) == ([0, 1], [{"under": 2, "total": 0}, {"under": 1, "total": 2}])
-    assert search.tiers(filed, ((0,), (2,)), []) == ([], [{"under": 2, "total": 0}])
+    assert search.parts(filed, ((0,), (2,)), [0, 1, 2], False) == ([0, 1], {"of": 2, "all": 0, "any": 2})
+    assert search.parts(filed, ((0,), (2,)), [], False) == ([], {"of": 2, "all": 0, "any": 0})
 
 
-def test_three_choices_make_three_tiers_and_skip_an_empty_lesser_one():
-    assert search.tiers(FILED, ((0,), (1,), (2,)), RANKED) == ([3, 1, 0, 2, 4], [{"under": 3, "total": 1}, {"under": 2, "total": 1}, {"under": 1, "total": 3}])
-    assert search.tiers(FILED[[0, 2, 3]], ((0,), (1,), (2,)), [0, 1, 2])[1] == [{"under": 3, "total": 1}, {"under": 1, "total": 2}]
+def test_a_querys_ranking_orders_the_rest():
+    # Project 1 is filed under two of the three and stays where the ranking put it.
+    assert search.parts(FILED, ((0,), (1,), (2,)), RANKED, False) == ([3, 0, 1, 2, 4], {"of": 3, "all": 1, "any": 4})
+
+
+def test_without_a_query_the_rest_are_by_how_many_they_meet():
+    assert search.parts(FILED, ((0,), (1,), (2,)), RANKED, True) == ([3, 1, 0, 2, 4], {"of": 3, "all": 1, "any": 4})
+    assert search.parts(FILED, ((0,), (1,), (2,)), [4, 2, 0, 1, 3], True)[0] == [3, 1, 4, 2, 0]
 
 
 def test_an_area_is_met_by_any_of_its_disciplines():
     # Music or mathematics as one choice, with history as another.
-    assert search.tiers(FILED, ((0, 1), (2,)), RANKED) == ([3, 0, 1, 2, 4], [{"under": 2, "total": 1}, {"under": 1, "total": 4}])
-
-
-def test_the_totals_are_python_ints():
-    assert all(type(t["total"]) is int for t in search.tiers(FILED, ((0,), (1,)), RANKED)[1])
+    assert search.parts(FILED, ((0, 1), (2,)), RANKED, False) == ([3, 0, 1, 2, 4], {"of": 2, "all": 1, "any": 4})

@@ -10,8 +10,9 @@
   area, also more than once, is a choice a project meets by being filed
   under any discipline of the area (pipeline.disciplines.AREAS), and a
   discipline of an area that is given is not a choice of its own; with two
-  choices or more the projects that meet more of them come first, and
-  "filed" is how many meet each number of them (see search.tiers);
+  choices or more the projects that meet them all come first, and "filed"
+  is {"of", "all", "any"}, how many choices there are and how many projects
+  are in each part (see search.parts), and otherwise null;
   "disciplines" is the ids of those to offer as filters, the likeliest first,
   and "empty" is the ids of those none of the matches are filed under;
   neither changes with the ones chosen (see search).
