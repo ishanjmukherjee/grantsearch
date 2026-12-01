@@ -53,7 +53,14 @@ Disciplines (see pipeline.disciplines) narrow the results to the projects
 filed under any of those chosen, as several sources keep the projects any of
 them has a record of. Unlike the source and year filters they are
 applied to the finished ranking, so choosing one drops results without
-reordering those left. A search also says which disciplines to offer: those of
+reordering those left. Choosing several puts first the projects filed under
+all of them, then those under one fewer, and so on down to one, each tier in
+the ranking's order, and the search says how many projects each tier holds
+(see tiers): someone who chooses Music and Mathematics may want work that is
+both, and most pairs of disciplines share few projects or none, so the rest
+follow rather than leaving the page empty. What is chosen is a list of
+choices, each a discipline or a whole area; a project meets an area by
+being filed under any of its disciplines. A search also says which disciplines to offer: those of
 its first FACET_N results before any discipline is chosen, the commonest
 first and, of two as common, the one met first. Choosing a discipline thus
 leaves the others on offer. With no query the disciplines are counted over every
@@ -481,22 +488,23 @@ class Index:
         year_range: tuple[int, int] | None = None,
         n: int = 20,
         offset: int = 0,
-        chosen: tuple[str, ...] = (),
-    ) -> tuple[list[dict], int, list[str], list[str]]:
+        chosen: tuple[tuple[str, ...], ...] = (),
+    ) -> tuple[list[dict], int, list[str], list[str], list[dict]]:
         """The n projects after the first offset matching the filters, ranked
         for the query, or in browse order when it is empty; how many match in
-        all; the disciplines to offer; and the empty ones (see the module
-        docstring). sources is the source filters to keep, any of them; empty
+        all; the disciplines to offer; the empty ones; and the tiers
+        the results are in (see the module docstring and tiers). sources is the source filters to keep, any of them; empty
         keeps every source. The sources and years keep a project with a record
         that meets both: a grant from one year and a paper from another is not
-        a grant from the paper's year. chosen is the disciplines to keep, any of
-        them; empty keeps every project."""
-        within = self.filed[:, [disciplines.IDS.index(d) for d in chosen]].any(axis=1) if chosen else np.ones(len(self.projects), dtype=bool)
+        a grant from the paper's year. chosen is the choices of
+        discipline, each the ids of the disciplines that meet it, to keep the
+        projects that meet any; empty keeps every project."""
+        choices = tuple(tuple(disciplines.IDS.index(d) for d in choice) for choice in chosen)
 
-        def page(ranked: list[int], offered: list[str]) -> tuple[list[dict], int, list[str], list[str]]:
+        def page(ranked: list[int], offered: list[str]) -> tuple[list[dict], int, list[str], list[str], list[dict]]:
             empty = self.empty(ranked)
-            ranked = [i for i in ranked if within[i]]
-            return [self.projects[i] for i in ranked[offset : offset + n]], len(ranked), offered, empty
+            ranked, held = tiers(self.filed, choices, ranked)
+            return [self.projects[i] for i in ranked[offset : offset + n]], len(ranked), offered, empty, held
 
         kept = {s for f in sources for s in FILTERS[f]}
         keep = np.array([
@@ -539,6 +547,23 @@ class Index:
         return page(ranked, self.offered(ranked[:FACET_N]))
 
 
+def tiers(filed: np.ndarray, choices: tuple[tuple[int, ...], ...], ranked: list[int]) -> tuple[list[int], list[dict]]:
+    """The projects of ranked that meet any of the choices, each the columns
+    of filed (projects by disciplines) that meet it, those meeting more of
+    them first and otherwise in ranked's order; and, for two choices or more,
+    how many meet each number of them, the most first, as {"under", "total"}:
+    always the tier of them all, which may hold none, and each lesser one
+    that holds any."""
+    if not choices:
+        return ranked, []
+    met = np.sum([filed[:, list(columns)].any(axis=1) for columns in choices], axis=0)
+    kept = sorted((i for i in ranked if met[i]), key=lambda i: -met[i])
+    if len(choices) < 2:
+        return kept, []
+    held = np.bincount(met[kept], minlength=len(choices) + 1) if kept else np.zeros(len(choices) + 1, dtype=int)
+    return kept, [{"under": k, "total": int(held[k])} for k in range(len(choices), 0, -1) if k == len(choices) or held[k]]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("query")
@@ -548,7 +573,7 @@ def main() -> None:
     parser.add_argument("-n", type=int, default=10)
     args = parser.parse_args()
 
-    results, total, offered, _ = Index().search(args.query, tuple(args.source), tuple(args.years) if args.years else None, args.n, chosen=tuple(args.discipline))
+    results, total, offered, _, _ = Index().search(args.query, tuple(args.source), tuple(args.years) if args.years else None, args.n, chosen=tuple((d,) for d in args.discipline))
     for rank, p in enumerate(results, 1):
         tags = [f"{TAGS[r['source']]} {r['year']}" for r in p["records"]]
         print(f"{rank:2}. {p['title'] or '(untitled)'}  [{', '.join(tags)}]")

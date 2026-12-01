@@ -674,6 +674,22 @@ h1 a {
   color: var(--error);
 }
 
+/* The heading of a tier of results: how many of the disciplines chosen its
+   projects are filed under, and how many projects that is. */
+.tier {
+  margin: 28px 0 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+
+.tier span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
 /* Results sit on the page itself, split by space and a faint rule rather
    than boxed as cards. */
 .result {

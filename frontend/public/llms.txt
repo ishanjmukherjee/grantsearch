@@ -14,13 +14,15 @@ All parameters are optional. With no `q` it lists every project, most recent fir
 - `source`: keep projects that have a record of this kind. One of `surg` (research grants), `expo` (posters), `theses` (honors theses), `nurj` (journal papers), `leopold` (fellowships on a faculty member's project). Repeat it to allow several.
 - `from`, `to`: the earliest and latest year, such as `from=2018&to=2024`.
 - `discipline`: keep projects filed under this discipline. Repeat it to allow several. The ids are listed below.
-- `area`: every discipline of an area at once. Repeat it to allow several.
+- `area`: any discipline of an area, as one choice. Repeat it to allow several.
+
+With two or more of `discipline` and `area`, the projects filed under all of them come first, then those under fewer. There is no way to ask for only those under all: read `filed` in the answer, which says how many projects each tier holds.
 - `n`: how many results to return, 1 to 50 (default 20).
 - `offset`: how many results to skip, for the next page.
 
 Example: `https://prowl.nu/api/search?q=machine+learning+for+medical+imaging&source=theses&from=2020&n=10`
 
-The answer is `{"results": [...], "total": N, "disciplines": [...], "empty": [...]}`. `results` is in order, best match first. `total` counts every match, and for a search by meaning that is most of the index, so read the first results rather than the count. `disciplines` is the discipline ids most common among the matches, and `empty` the ids none of the matches are filed under.
+The answer is `{"results": [...], "total": N, "disciplines": [...], "empty": [...], "filed": [...]}`. `results` is in order, best match first. `total` counts every match, and for a search by meaning that is most of the index, so read the first results rather than the count. `disciplines` is the discipline ids most common among the matches, and `empty` the ids none of the matches are filed under. `filed` is empty unless two or more disciplines or areas were chosen; then it lists the tiers in order, each `{"under": K, "total": M}`: the first `M` results are filed under `K` of the choices, and so on. The first tier is always that of every choice, and its `total` is 0 when no project is filed under them all.
 
 Each result is one project:
 

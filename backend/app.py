@@ -2,13 +2,16 @@
 
 - GET /api/search?q=...&source=surg|expo|theses|nurj|leopold&from=YEAR&to=YEAR&discipline=ID&area=AREA&n=20&offset=0
   returns {"results": [...], "total": int, "disciplines": [...], "empty":
-  [...]}, each result
+  [...], "filed": [...]}, each result
   as search.public describes it; "total" counts the matches at every offset.
   An empty or missing q browses all projects, most recent first. source may
   be given more than once and keeps the projects any of them has a record of;
   discipline, likewise, keeps the projects filed under any of them;
-  area, also more than once, stands for every discipline of an area
-  (pipeline.disciplines.AREAS);
+  area, also more than once, is a choice a project meets by being filed
+  under any discipline of the area (pipeline.disciplines.AREAS), and a
+  discipline of an area that is given is not a choice of its own; with two
+  choices or more the projects that meet more of them come first, and
+  "filed" is how many meet each number of them (see search.tiers);
   "disciplines" is the ids of those to offer as filters, the likeliest first,
   and "empty" is the ids of those none of the matches are filed under;
   neither changes with the ones chosen (see search).
@@ -122,9 +125,12 @@ def search_projects(
 ) -> dict:
     years = None if year_from is None and year_to is None else (year_from or 0, year_to or 9999)
     start = time.perf_counter()
-    chosen = tuple(dict.fromkeys([*(discipline or ()), *(d for a in area or () for d in AREAS[a])]))
+    areas = tuple(dict.fromkeys(area or ()))
+    covered = {d for a in areas for d in AREAS[a]}
+    choices = (*((d,) for d in dict.fromkeys(discipline or ()) if d not in covered), *(tuple(AREAS[a]) for a in areas))
+    chosen = tuple(d for choice in choices for d in choice)
     sources = tuple(dict.fromkeys(source or ()))
-    results, total, offered, empty = app.state.index.search(q, sources, years, n, offset, chosen)
+    results, total, offered, empty, filed = app.state.index.search(q, sources, years, n, offset, choices)
     cause = request.headers.get("x-cause")
     log(request, "search", {
         "q": q.replace("\x00", ""),  # Postgres refuses JSON holding a NUL
@@ -141,7 +147,7 @@ def search_projects(
         "shown": querylog.number(request.headers.get("x-shown")),
         "cause": cause if cause in CAUSES else None,
     })
-    return {"results": [search.public(p) for p in results], "total": total, "disciplines": offered, "empty": empty}
+    return {"results": [search.public(p) for p in results], "total": total, "disciplines": offered, "empty": empty, "filed": filed}
 
 
 @app.get("/api/project/{number}")

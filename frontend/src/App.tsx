@@ -117,6 +117,29 @@ function choices(chosen: string[]): Choice[] {
   return out
 }
 const OFFERED = 12 // the most disciplines the row offers beside those chosen
+
+// With two choices of discipline or more, the results come in tiers: the
+// projects filed under all of them, then under one fewer, and so on, each
+// with how many it holds. The search sends the tier of them all even when it
+// holds none, and each lesser one that holds any (see tiers in
+// backend/search.py).
+type Tier = { under: number; total: number }
+
+// The tier of the result at index, counted from 0 over every page.
+function tierAt(tiers: Tier[], index: number): Tier | null {
+  let end = 0
+  for (const tier of tiers) {
+    end += tier.total
+    if (index < end) return tier
+  }
+  return null
+}
+
+// A tier's heading, of being the number of choices.
+function tierName(under: number, of: number) {
+  if (of === 2) return under === 2 ? 'Filed under both' : 'Filed under either'
+  return under === of ? `Filed under all ${of}` : `Filed under ${under} of the ${of}`
+}
 // How many projects the index holds, which the server writes in the page's
 // head; NaN where another server serves the page, as Vite's does.
 const PROJECTS = Number(document.querySelector<HTMLMetaElement>('meta[name="projects"]')?.content)
@@ -1167,6 +1190,7 @@ function Search() {
   // rank above the first shown.
   const [listed, setListed] = useState({ seq: 0, offset: 0 })
   const [total, setTotal] = useState(0)
+  const [tiers, setTiers] = useState<Tier[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   // The quoted phrases of the query the shown results are for, not of one
@@ -1254,6 +1278,7 @@ function Search() {
           setOffered({ ids: data.disciplines, empty: data.empty, browsing: !used })
           setQuotes(quotePattern(used))
           setTotal(data.total)
+          setTiers(data.filed ?? [])
           setError('')
         } catch (e) {
           if (controller.signal.aborted) return
@@ -1269,6 +1294,18 @@ function Search() {
       controller.abort()
     }
   }, [q, sources, from, to, disciplines, page])
+
+  // The heading over the result at i on this page, if it is the first of its
+  // tier or of the page.
+  function tier(i: number) {
+    const at = tierAt(tiers, listed.offset + i)
+    if (!at || (i > 0 && at === tierAt(tiers, listed.offset + i - 1))) return null
+    return (
+      <h2 key={`tier ${at.under}`} className="tier">
+        {tierName(at.under, tiers[0].under)} <span>{at.total.toLocaleString('en-US')}</span>
+      </h2>
+    )
+  }
 
   // The feedback question, once it is put, and how many results come before it.
   const [asking, changeAsking] = useAsk(results !== null && total > 0 && q.trim() !== '', listed.seq)
@@ -1347,9 +1384,13 @@ function Search() {
             <button onClick={() => feedbackForm.open('no')}>tell us what you were looking for</button>.
           </p>
         )}
+        {results !== null && total > 0 && listed.offset === 0 && tiers[0]?.total === 0 && (
+          <p className="notice">No projects are filed under {tiers[0].under === 2 ? 'both' : `all ${tiers[0].under}`}.</p>
+        )}
         <Quotes.Provider value={quotes}>
           <Filter.Provider value={filter}>
             {results?.flatMap((p, i) => [
+              tier(i),
               i === askAt && <Ask key="ask" asking={asking!} onChange={changeAsking} />,
               <Result key={p.id} project={p} place={{ on: 'search', seq: listed.seq, rank: listed.offset + i + 1 }} />,
             ])}
@@ -1458,7 +1499,8 @@ const LIST_MARGIN = 12 // kept clear between the open list and the window's bott
 // The discipline filter: a row of chips, each choosing or dropping one
 // discipline, and a button that opens the list of them all by area, where an
 // area's name chooses or drops all of its disciplines at once. Results are of
-// any of the disciplines chosen. The list draws a discipline none of the
+// any of the disciplines chosen, those filed under more of what is chosen
+// first (see Tier). The list draws a discipline none of the
 // search's results are in as an outline; the row offers only those some are
 // in.
 //
@@ -1646,7 +1688,7 @@ function Disciplines({
       {open && (
         <div className="list" id="all-disciplines" ref={list} role="group" aria-label="All disciplines">
           <p className="hint">
-            Choose disciplines or whole areas. Results match any of them.
+            Choose disciplines or whole areas. Projects filed under more of them come first.
             {chosen.length > 0 && (
               <button className="reset" onClick={() => onChange([])}>
                 Clear
