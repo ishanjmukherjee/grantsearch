@@ -97,7 +97,7 @@ def main() -> None:
     for path in files:
         data = path.read_bytes()
         if data.startswith(LFS_POINTER):
-            raise SystemExit(f"{path} is a Git LFS pointer; check out the LFS files first")
+            raise SystemExit(f"{path} is a Git LFS pointer; fetch them first: git lfs pull -I "data/pdfs/**" -X """)
         key = path.relative_to(ROOT).as_posix()
         if remote.get(key) != hashlib.md5(data).hexdigest():
             upload.append((key, path))
