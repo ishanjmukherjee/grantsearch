@@ -23,8 +23,9 @@ Writes the works to data/records/nurj.jsonl (see pipeline.records), each with
 its title, its authors and advisors (from the most formal record: print
 edition, then post, then CAURS entry) as its people (see people), the earliest
 year, its lead record's url, its text (see work_text), its abstract (see
-abstracts), and in its extra its records (sources) with the rule that joined
-each. The records left out, each with the reason, go to
+abstracts), and in its extra what its url leads to (url_kind) and its
+records (sources) with the rule that joined each; a post's record says
+whether the post has a Q&A with the student (qa). The records left out, each with the reason, go to
 data/nurj_left_out.json.
 
 Usage: uv run python -m pipeline.nurj_works [--candidates | --incomplete]
@@ -187,7 +188,8 @@ def post_record(p: dict) -> dict:
         if authors:
             raise ValueError(f"{p['id']} now names its people; drop it from POST_PEOPLE")
         authors, advisors = POST_PEOPLE[p["id"]]
-    return {"type": "post", "id": p["id"], "title": p["title"], "authors": authors, "advisors": advisors, "year": int(p["wp"]["date"][:4]), "url": p["wp"]["link"]}
+    rec = {"type": "post", "id": p["id"], "title": p["title"], "authors": authors, "advisors": advisors, "year": int(p["wp"]["date"][:4]), "url": p["wp"]["link"]}
+    return rec | ({"qa": True} if p["qa"] else {})
 
 
 def records() -> tuple[list[dict], list[dict]]:
@@ -480,11 +482,32 @@ def people(w: dict, faculty: list[dict], judged: dict[tuple[str, str], dict]) ->
     return students + advisors
 
 
+def url_kind(w: dict) -> str:
+    """What a work's url leads to:
+
+    - "print volume": its print edition, on Issuu (archived) or Scribd.
+    - "Q&A post with document": its post, which has a Q&A with the student
+      and has a paper, poster or slides attached.
+    - "Q&A post": its post, which has a Q&A and nothing attached.
+    - "post": its post, without a Q&A.
+    - "CAURS page": the NURJ x CAURS page that lists its entry among many.
+    - "PDF": the attached document itself, on thenurj.com.
+
+    For internal use: the site labels a link by its host alone (paperLink in
+    frontend/src/App.tsx), so it calls the last two "Post" too."""
+    lead = next(s for s in w["sources"] if s["joined_by"] == "lead record")
+    if lead["type"] == "post" and lead.get("qa"):
+        attached = any(s["joined_by"] == "document of the post" for s in w["sources"])
+        return "Q&A post with document" if attached else "Q&A post"
+    return {"print": "print volume", "post": "post", "caurs entry": "CAURS page"}.get(lead["type"]) or lead["format"].upper()
+
+
 def as_record(w: dict, text: str | None, abstract: str | None, faculty: list[dict], judged: dict[tuple[str, str], dict]) -> dict:
     """A work as a record (see pipeline.records)."""
     people_ = people(w, faculty, judged)
     lead = next(s for s in w["sources"] if s["joined_by"] == "lead record")
-    return record(w["id"], "nurj", "paper", w["year"], w["title"], people_, abstract, lead["url"], extra={"sources": w["sources"]}, text=text)
+    extra = {"url_kind": url_kind(w), "sources": w["sources"]}
+    return record(w["id"], "nurj", "paper", w["year"], w["title"], people_, abstract, lead["url"], extra=extra, text=text)
 
 
 if __name__ == "__main__":
