@@ -234,6 +234,41 @@ h1 a {
   stroke: var(--accent);
 }
 
+/* The rest of a name being typed, in line with the typing: what is typed is
+   copied in unseen before it, in the input's font and padding. */
+.ghost {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--text-title);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.ghost .typed {
+  visibility: hidden;
+}
+
+.ghost .rest {
+  color: var(--muted);
+  pointer-events: auto;
+  cursor: text;
+}
+
+/* Read out to screen readers, not shown. */
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .prompt {
   position: absolute;
   left: 12px;

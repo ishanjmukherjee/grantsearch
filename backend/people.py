@@ -42,13 +42,25 @@ screen to say why, so the rules favor precision:
   "stone" do not. If the word is someone's exact
   surname, only exact matches pin, not names it is also a typo of.
 
+completions lists the names the search box finishes as gray text, which the
+frontend matches against what is typed (completion in frontend/src/App.tsx).
+A whole first word, then a space and a letter, is enough to be offered the
+names that go on that way ("david u"). A first word alone is completed only
+once it can be nothing but a name, beginning no word the projects' text uses
+as a word.
+An accepted completion is "First Last" or "Last First", which pins as any
+two words of one name do.
+
 Usage: uv run python -m people QUERY
 """
 
 import argparse
+import bisect
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
+from functools import cached_property
+from itertools import pairwise
 
 import jellyfish
 from nicknames import NickNamer
@@ -69,6 +81,13 @@ SOUND = 0.6
 # match must also be this similar as spelled (Jaro-Winkler): Kaitlyn / Caitlin
 # score 0.81, Stephen / Steven 0.89, Katica / Queitoga 0.51.
 MIN_SOUND_SPELLING = 0.75
+# A name's first word alone is completed from this many letters at the
+# fewest, and only once they begin no word the projects' text uses as a word
+# (see People.completions).
+MIN_COMPLETE = 4
+# A word in names is still a word, for completions, where more than this many
+# times as many projects' prose writes it in lower case as names begin with it.
+TEXT_PER_NAME = 2
 
 
 def fold(s: str) -> str:
@@ -100,8 +119,11 @@ class People:
         # Every word of every project's own text (titles, abstracts, cards,
         # glosses) except the names of that project's people: "Ann Bradlow
         # speech lab" on Bradlow's card names her, it does not use "bradlow"
-        # as a word.
+        # as a word. prose keeps each project's own text but its cards'
+        # queries, which are written in lower case, for completions, with
+        # the words of its people's names.
         self.text_words: set[str] = set()
+        self.prose: list[tuple[set[str], list[str]]] = []
         found: dict[tuple, dict] = {}
         for p in projects:
             mentions = [(x["role"], x) for r in p["records"] for x in r["people"] if x["first"].strip()]
@@ -110,18 +132,23 @@ class People:
                 mentions += [("advisor", x) for x in e["advisors"]]
             for role, x in mentions:
                 key = (role, fold(x["first"]).strip(), fold(x["last"]).strip())
-                person = found.setdefault(key, {**split_name(x), "role": role, "projects": [], "shown": []})
+                person = found.setdefault(key, {**split_name(x), "role": role, "projects": [], "shown": [], "year": 0})
                 if p["id"] not in person["projects"]:
                     person["projects"].append(p["id"])
+                    person["year"] = max(person["year"], *(r["year"] for r in p["records"]))
                 if (shown := f"{x['first']} {x['last']}") not in person["shown"]:
                     person["shown"].append(shown)
 
             own_names = {f for _, x in mentions for word in f"{x['first']} {x['last']}".split() for f in forms(word)}
             texts = [p["title"], *(c["gloss"] or "" for c in p["cards"]), *(x for e in p["entries"] for x in (e["title"], e["abstract"]))]
+            queries = []
             for card in (c["card"] for c in p["cards"]):
-                texts += [card.get("gloss", ""), *card["fields"], *card["concepts"], *card["queries"]]
+                texts += [card.get("gloss", ""), *card["fields"], *card["concepts"]]
                 texts += [f"{k} {v}" for k, v in card["acronyms"].items()]
-            for text in filter(None, texts):
+                queries += card["queries"]
+            texts = list(filter(None, texts))
+            self.prose.append((own_names, texts))
+            for text in texts + queries:
                 self.text_words.update(w for w in query_words(text) if w not in own_names)
         self.people = list(found.values())
 
@@ -236,6 +263,88 @@ class People:
             for pid in m["person"]["projects"]:
                 out[pid] += [s for s in m["person"]["shown"] if s not in out[pid]]
         return dict(out)
+
+    @cached_property
+    def completions(self) -> list[tuple[str, int | None, bool]]:
+        """The names the search box completes, likeliest first: each person's
+        "First Last" and "Last First", once for each given name (a preferred
+        name included; a lone initial is skipped for the first further given
+        name, so "J. Lewis Wallace" is "Lewis Wallace"). A name in two roles
+        is one name, ranked by all its projects; ties go to the most recent,
+        then alphabetically.
+
+        Each comes with when its first word may start a completion, which
+        turns on the words the projects' own text uses as words: every word
+        that is in no one's name ("robotics", "uttar"), and those that are
+        part of a name but are written in lower case, not as a name, in the
+        prose of more than TEXT_PER_NAME times as many projects as names
+        begin with them ("young" in over 300 projects against 9 names, "gene"
+        in over 300 against 2; "michael" in none).
+        A name is often written alone ("the Uttal lab", "Shapiro's work"),
+        but in capitals. A name with an s after it, as a possessive with its
+        apostrophe dropped, counts as the name.
+
+        - alone: how many of its letters must be typed before that word alone
+          is completed: the fewest, from MIN_COMPLETE, that begin no such
+          word, or None where every prefix does, so that "rob" typed on the
+          way to "robotics" is not offered as Robert.
+        - whole: whether that word typed in full, then a space, is completed
+          with the names that go on from it: whether it is not such a word
+          itself, so that "young a" is not offered as Young Adelaide."""
+        names: dict[str, dict] = {}
+        for person in self.people:
+            given = [f for f in person["first"] if len("".join(forms(f))) > 1]
+            given = given or [m for m in person["middle"] if len("".join(forms(m))) > 1][:1]
+            for first in given:
+                for name in (f"{first} {person['last']}", f"{person['last']} {first}"):
+                    key = " ".join(query_words(name))
+                    if " " not in key:
+                        continue
+                    entry = names.setdefault(key, {"name": name, "projects": set(), "year": 0})
+                    entry["projects"].update(person["projects"])
+                    entry["year"] = max(entry["year"], person["year"])
+        begin = Counter(key.split()[0] for key in names)
+        in_names = {w for key in names for w in key.split()}
+        pairs = {pair for key in names for pair in pairwise(key.split())}
+
+        def stem(w: str) -> str:
+            return w[:-1] if w not in in_names and w.endswith("s") and w[:-1] in in_names else w
+
+        # Projects whose prose uses each name word in lower case, in capitals
+        # outside a name, and as part of a name.
+        lower: Counter[str] = Counter()
+        solo: Counter[str] = Counter()
+        within: Counter[str] = Counter()
+        folded: dict[str, list[tuple[str, bool]]] = {}
+        for own, texts in self.prose:
+            seen: dict[str, set[str]] = {"lower": set(), "solo": set(), "within": set()}
+            for text in texts:
+                words = []
+                for t in text.split():
+                    if t not in folded:
+                        folded[t] = [(stem(w), t == t.lower()) for w in query_words(t)]
+                    words += folded[t]
+                for i, (w, low) in enumerate(words):
+                    if w in own or w not in in_names:
+                        continue
+                    paired = (i > 0 and (words[i - 1][0], w) in pairs) or (i + 1 < len(words) and (w, words[i + 1][0]) in pairs)
+                    seen["lower" if low else "within" if paired else "solo"].add(w)
+            lower.update(seen["lower"])
+            solo.update(seen["solo"])
+            within.update(seen["within"])
+        is_wordy = {w for w in self.text_words if stem(w) not in in_names}
+        is_wordy |= {w for w in in_names if max(lower[w], 0 if within[w] else solo[w]) > TEXT_PER_NAME * begin[w]}
+        wordy = sorted(is_wordy)
+
+        def begins_wordy(prefix: str) -> bool:
+            i = bisect.bisect_left(wordy, prefix)
+            return i < len(wordy) and wordy[i].startswith(prefix)
+
+        def alone(word: str) -> int | None:
+            return next((k for k in range(MIN_COMPLETE, len(word) + 1) if not begins_wordy(word[:k])), None)
+
+        ranked = sorted(names.items(), key=lambda kv: (-len(kv[1]["projects"]), -kv[1]["year"], kv[0]))
+        return [(e["name"], alone(first), first not in is_wordy) for key, e in ranked for first in [key.split()[0]]]
 
     def only_particles(self, i: int) -> bool:
         """Whether a person's surname is nothing but particles ("Le", "Du")."""

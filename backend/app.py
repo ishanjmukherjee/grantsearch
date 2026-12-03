@@ -19,6 +19,12 @@
   neither changes with the ones chosen (see search).
 - GET /api/project/NUMBER returns {"project": ..., "similar": [...]} for the
   project a share number leads to (see pipeline.share_ids), or 404.
+- GET /api/names returns {"names": [[name, alone, whole], ...]}, the names
+  the search box completes, likeliest first, each with how many letters of
+  its first word must be typed before that word alone is completed (null for
+  never), and whether that word typed whole starts a completion (see
+  people.People.completions). It changes only with the index, so browsers
+  may keep it for a day.
 - GET /api/health returns {"ok": true} once the index is loaded.
 - POST /api/event takes a browser's report of what a visitor did with a
   result, or of what became of the feedback question (see querylog.report),
@@ -55,6 +61,8 @@ Usage: uv run uvicorn app:app [--reload]
 """
 
 import base64
+import gzip
+import json
 import os
 import secrets
 import time
@@ -81,7 +89,8 @@ SITE = "Prowl"
 DESCRIPTION_CHARS = 200
 CANONICAL_HOST = "prowl.nu"
 REDIRECTED_HOSTS = {"www.prowl.nu", "web-production-b5a13.up.railway.app"}
-CAUSES = ("load", "type", "name", "filter", "page", "back")
+CAUSES = ("load", "type", "name", "complete", "filter", "page", "back")
+NAMES_MAX_AGE = 24 * 60 * 60
 MAX_REPORT = 2000  # bytes of a browser's report; they run to about 200
 
 
@@ -91,6 +100,10 @@ async def lifespan(app: FastAPI):
     app.state.known = {r["id"] for p in index.projects for r in p["records"]} | {e["id"] for p in index.projects for e in p["entries"]}
     # A project by the id of any of its records and listings, as events name it.
     app.state.owner = {id: p for p in index.projects for id in [r["id"] for r in p["records"]] + [e["id"] for e in p["entries"]]}
+    # The names the search box completes, the same for every request, so
+    # written and compressed once.
+    names = json.dumps({"names": index.people.completions}, separators=(",", ":")).encode()
+    app.state.names = (names, gzip.compress(names))
     app.state.log = querylog.QueryLog()
     app.state.feedback = feedback.Feedback()
     yield
@@ -151,6 +164,15 @@ def search_projects(
     })
     named = app.state.index.named(q) if q.strip() else {}
     return {"results": [search.public(p) | {"named": named.get(p["id"], [])} for p in results], "total": total, "disciplines": offered, "empty": empty, "filed": filed}
+
+
+@app.get("/api/names")
+def names(request: Request) -> Response:
+    plain, packed = app.state.names
+    headers = {"Cache-Control": f"public, max-age={NAMES_MAX_AGE}", "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(packed, media_type="application/json", headers=headers | {"Content-Encoding": "gzip"})
+    return Response(plain, media_type="application/json", headers=headers)
 
 
 @app.get("/api/project/{number}")

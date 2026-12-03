@@ -278,9 +278,10 @@ function visitHeaders(): Record<string, string> {
 }
 
 // Why a search was sent: the page opened on it (as from a link), the query
-// was typed, a name on a result was clicked, a filter was changed, a page of
-// results was chosen, or the visitor went back or forward to it.
-type Cause = 'load' | 'type' | 'name' | 'filter' | 'page' | 'back'
+// was typed, a name on a result was clicked, a name was completed in the
+// search box, a filter was changed, a page of results was chosen, or the
+// visitor went back or forward to it.
+type Cause = 'load' | 'type' | 'name' | 'complete' | 'filter' | 'page' | 'back'
 // The cause of the search the search page opens on: typing on a project page,
 // or clicking a name there, switches to it with what was typed or clicked.
 let arrival: Cause = 'load'
@@ -1252,6 +1253,13 @@ function Search() {
     setQuery((s) => ({ ...s, ...edit, page: 1 }))
   }
 
+  // A completed name is searched at once, as it was not typed.
+  function complete(q: string) {
+    instant.current = true
+    cause.current = 'complete'
+    setQuery((s) => ({ ...s, q, page: 1 }))
+  }
+
   function setPage(n: number) {
     instant.current = true
     cause.current = 'page'
@@ -1391,7 +1399,12 @@ function Search() {
       <Header lede />
 
       <div className="controls">
-        <SearchBox value={q} onChange={(value) => change({ q: value })} loading={loading} autoFocus />
+        <SearchBox
+          value={q}
+          onChange={(value, completed) => (completed ? complete(value) : change({ q: value }))}
+          loading={loading}
+          autoFocus
+        />
       </div>
       <div className="filters">
         <div className="sources" role="group" aria-label="Sources">
@@ -1462,6 +1475,93 @@ function Search() {
 
 // The search box, with the rotating example queries while it is empty. With
 // once, they stop after one pass, as usePrompt's once does.
+// The names the search box completes, as people.People.completions lists
+// them, likeliest first: each with its words as typed for matching, how many
+// letters of its first word alone must be typed before it is completed (null
+// for never), and whether that word typed whole starts a completion.
+type Name = { text: string; key: string; alone: number | null; whole: boolean }
+type Names = { list: Name[]; keys: Set<string>; words: Set<string> }
+let names: Promise<Names | null> | null = null
+
+// Fetches the names once, when a search box is first focused; a failure is
+// tried again at the next focus.
+function loadNames() {
+  names ??= (async () => {
+    try {
+      const resp = await fetch('/api/names')
+      if (!resp.ok) throw new Error(`/api/names returned ${resp.status}`)
+      const data: { names: [string, number | null, boolean][] } = await resp.json()
+      const list = data.names.map(([text, alone, whole]) => ({ text, key: nameWords(text).join(' '), alone, whole }))
+      return { list, keys: new Set(list.map((n) => n.key)), words: new Set(list.flatMap((n) => n.key.split(' '))) }
+    } catch (e) {
+      console.error(e)
+      names = null
+      return null
+    }
+  })()
+  return names
+}
+
+// A text's words as people.query_words finds them, which the names were
+// matched by: apostrophes dropped ("O'Brien" is "obrien"), accents and case
+// folded away, split at anything else that is not a letter or digit.
+function nameWords(s: string): string[] {
+  const folded = s
+    .replace(/['\u2019]/g, '')
+    .normalize('NFKC')
+    .replace(/[\u2018\u02bc]/g, "'")
+    .normalize('NFKD')
+    .replace(/[\u0080-\u{10ffff}]/gu, '')
+    .toLowerCase()
+  return folded.match(/[a-z0-9]+/g) ?? []
+}
+
+// The rest of the name being typed at the end of a query, and the whole name,
+// or null when none is offered (see people.People.completions for the rules
+// it follows):
+// - The last two or three words begin a name, as "chris l" begins Chris Luey,
+//   and the first of them may start a completion when typed whole. Words
+//   that are already a whole name are not completed into a longer one.
+// - Or the last word alone begins a name's first word, has as many letters as
+//   that name's first word needs, and stands after a space, not after a word
+//   of some name: "welt" begins Welteroth Liana, but "Liz Gerbe" is not Liz
+//   Gerber Jessica.
+// Nothing is offered right after a whole name and the start of another word
+// ("Richard Ashley m" is not Ashley Mills), in a query with quotes, or where
+// the query does not end in a letter or digit.
+function completion(value: string, names: Names): { rest: string; name: string } | null {
+  if (!value || /["\u201c\u201d]/.test(value) || !/[\p{L}\p{N}]/u.test(value.slice(-1))) return null
+  const words = nameWords(value)
+  if (words.length === 0) return null
+  if (words.length >= 3 && names.keys.has(words.slice(-3, -1).join(' '))) return null
+  let found: Name | undefined
+  let tail = ''
+  for (const n of [3, 2]) {
+    if (words.length < n) continue
+    tail = words.slice(-n).join(' ')
+    found = names.list.find((name) => name.key.startsWith(tail))
+    if (!found) continue
+    if (names.keys.has(tail) || !found.whole) return null
+    break
+  }
+  if (!found) {
+    tail = words[words.length - 1]
+    const own = nameWords(value.split(/\s+/).pop()!)
+    if (own.length !== 1 || (words.length >= 2 && names.words.has(words[words.length - 2]))) return null
+    found = names.list.find(
+      (name) => name.alone !== null && tail.length >= name.alone && name.key.startsWith(tail) && name.key !== tail,
+    )
+    if (!found) return null
+  }
+  // Where in the name what was typed ends, by the same folding.
+  for (let i = 1; i <= found.text.length; i++) {
+    if (/[\p{L}\p{N}]/u.test(found.text[i - 1]) && nameWords(found.text.slice(0, i)).join(' ') === tail) {
+      return { rest: found.text.slice(i), name: found.text }
+    }
+  }
+  return null
+}
+
 function SearchBox({
   value,
   onChange,
@@ -1470,13 +1570,51 @@ function SearchBox({
   once = false,
 }: {
   value: string
-  onChange: (value: string) => void
+  onChange: (value: string, completed?: boolean) => void
   loading?: boolean
   autoFocus?: boolean
   once?: boolean
 }) {
   const { prompt, key, className } = usePrompt({ once, shown: !value })
   const input = useRef<HTMLInputElement>(null)
+  const [names, setNames] = useState<Names | null>(null)
+  const [focused, setFocused] = useState(false)
+  // Whether the caret is at the end of the query with nothing selected.
+  const [atEnd, setAtEnd] = useState(true)
+  const [composing, setComposing] = useState(false)
+  // A query whose completion Escape dismissed, until it changes.
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  // Whether the query is wider than the box, which scrolls it out of line
+  // with the completion.
+  const [overflow, setOverflow] = useState(false)
+  useLayoutEffect(() => {
+    const el = input.current
+    setOverflow(!!el && el.scrollWidth > el.clientWidth)
+  }, [value])
+
+  const focus = () => {
+    setFocused(true)
+    loadNames().then(setNames)
+  }
+  // autoFocus focuses the box before its handlers may run.
+  useEffect(() => {
+    if (document.activeElement === input.current) focus()
+  }, [])
+  const caret = (el: HTMLInputElement) => setAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length)
+
+  const ghost =
+    names && focused && atEnd && !composing && !overflow && value !== dismissed ? completion(value, names) : null
+  const accept = () => {
+    if (!ghost) return
+    onChange(value + ghost.rest, true)
+    requestAnimationFrame(() => {
+      const el = input.current
+      if (!el) return
+      el.setSelectionRange(el.value.length, el.value.length)
+      el.scrollLeft = el.scrollWidth
+    })
+  }
+
   return (
     <div className={loading ? 'searchbox loading' : 'searchbox'}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1488,10 +1626,48 @@ function SearchBox({
           ref={input}
           type="search"
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            caret(e.target)
+            onChange(e.target.value)
+          }}
+          onSelect={(e) => caret(e.currentTarget)}
+          onFocus={focus}
+          onBlur={() => setFocused(false)}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          onKeyDown={(e) => {
+            if (!ghost || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+            if (e.key === 'Tab' || e.key === 'ArrowRight') {
+              e.preventDefault()
+              accept()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              setDismissed(value)
+            }
+          }}
           aria-label="Search projects"
           autoFocus={autoFocus}
         />
+        {/* The rest of a name being typed, after an invisible copy of what is
+            typed so that it starts where the typing ends. A tap on it
+            completes the name, for keyboards without Tab. */}
+        {ghost && (
+          <span className="ghost" aria-hidden="true">
+            <span className="typed">{value}</span>
+            <span
+              className="rest"
+              onPointerDown={(e) => {
+                e.preventDefault()
+                accept()
+              }}
+            >
+              {ghost.rest}
+            </span>
+          </span>
+        )}
+        <span className="announce" aria-live="polite">
+          {ghost ? `${ghost.name}: press Tab to complete` : ''}
+        </span>
         {!value && (
           <span key={key} className={className} aria-hidden="true">
             {ROTATION[prompt]}
