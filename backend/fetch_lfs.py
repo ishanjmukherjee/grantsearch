@@ -15,7 +15,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-REPO = "ishanjmukherjee/grantsearch"
+REPO = "ishanjmukherjee/prowl"
 ROOT = Path(__file__).resolve().parents[1]
 POINTER_HEAD = b"version https://git-lfs.github.com/spec/v1\n"
 
