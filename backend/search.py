@@ -288,6 +288,8 @@ def public(p: dict) -> dict:
             out["pdf"] = r.get("pdf")
             if r["kind"] == "thesis":
                 out |= {"department": extra["department"], "academic_year": extra["academic_year"], "report": extra.get("report")}
+            else:
+                out["qa"] = extra["url_kind"].startswith("Q&A")
             return out
         listings = [
             {

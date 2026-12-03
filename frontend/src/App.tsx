@@ -39,6 +39,7 @@ type ProjectRecord = {
   academic_year?: string
   report?: string | null // a Computer Science thesis's technical report number
   pdf?: string | null // a NURJ paper's PDF or an MMSS thesis's paper, hosted at files.prowl.nu
+  qa?: boolean // a NURJ paper whose url is a post with a Q&A with the student
   // A fellowship's project as its entry describes it, where it prints no
   // title or beside one; its abstract is what the faculty member wrote in
   // offering the project, and offered the document that is from.
@@ -2022,16 +2023,14 @@ function Result({
   // after the last section. With one section or none, all the links do.
   //
   // A link to a record's own document names the record's source and year
-  // ("NURJ 2015 post") only where its row has to: when the row holds links of
-  // more than one record, or sits apart from its record's section. A row
-  // under its own section, or the one row of a card with one record, leaves
-  // them out ("Post", "Thesis"). A link to a page listing many records, a
-  // grant's winners or a thesis's list, always names it ("SURG 2015 winners").
+  // ("NURJ 2015 post", "Thesis 2015") unless it sits under a section heading
+  // that names them, where it reads "Post", "Thesis". A link to a page
+  // listing many records, a grant's winners or a thesis's list, always names
+  // it ("SURG 2015 winners").
   const apart = shown.length > 1
   const rest = all.filter((x) => !apart || !shown.includes(x)).map((x) => x.section)
   const winners = grants.map((g) => sourceLink(g.id, g.source, g.url, `${SOURCE_NAMES[g.source]} ${g.year} winners`))
-  const one = !apart && grants.length + rest.length === 1
-  const below = [...(apart ? [] : winners), ...rest.flatMap((s) => sources(s, one)), ...rest.flatMap(credit), ...lists]
+  const below = [...(apart ? [] : winners), ...rest.flatMap((s) => sources(s, false)), ...rest.flatMap(credit), ...lists]
 
   return (
     <article className="result" onClick={clicked} onAuxClick={clicked}>
@@ -2099,7 +2098,7 @@ function Result({
           section={section}
           heading={heading}
           people={who}
-          links={apart ? [...sources(section, true), ...credit(section)] : []}
+          links={apart ? [...sources(section, heading !== null), ...credit(section)] : []}
           place={place}
           open={open}
         />
@@ -2216,13 +2215,14 @@ function Fellows({
 }
 
 // Where a NURJ paper's link goes, as its label says after "NURJ" and the
-// year: its post on thenurj.com, Scribd, or the Wayback Machine's capture of
-// the Issuu volume it was printed in.
+// year: its post on thenurj.com ("Q&A" where the post has a Q&A with the
+// student, whether or not a paper is attached), Scribd, or the Wayback
+// Machine's capture of the Issuu volume it was printed in.
 function paperLink(x: ProjectRecord) {
   const host = new URL(x.url).hostname
   if (host === 'web.archive.org') return 'on Issuu (archived)'
   if (host.endsWith('scribd.com')) return 'on Scribd'
-  return 'post'
+  return x.qa ? 'Q&A' : 'post'
 }
 
 // The MMSS thesis library's front page, behind a Northwestern login.

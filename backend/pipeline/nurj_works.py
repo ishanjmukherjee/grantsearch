@@ -493,8 +493,9 @@ def url_kind(w: dict) -> str:
     - "CAURS page": the NURJ x CAURS page that lists its entry among many.
     - "PDF": the attached document itself, on thenurj.com.
 
-    For internal use: the site labels a link by its host alone (paperLink in
-    frontend/src/App.tsx), so it calls the last two "Post" too."""
+    Search passes on only whether it is a Q&A post (qa), which the site
+    labels "Q&A"; it labels the rest by host (paperLink in
+    frontend/src/App.tsx), so it calls the last two "post" too."""
     lead = next(s for s in w["sources"] if s["joined_by"] == "lead record")
     if lead["type"] == "post" and lead.get("qa"):
         attached = any(s["joined_by"] == "document of the post" for s in w["sources"])
