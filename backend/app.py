@@ -3,7 +3,8 @@
 - GET /api/search?q=...&source=surg|expo|theses|nurj|leopold&from=YEAR&to=YEAR&discipline=ID&area=AREA&n=20&offset=0
   returns {"results": [...], "total": int, "disciplines": [...], "empty":
   [...], "filed": [...]}, each result
-  as search.public describes it; "total" counts the matches at every offset.
+  as search.public describes it, with "named": the names printed on it that
+  the query names a person by (search.Index.named), for the site to mark; "total" counts the matches at every offset.
   An empty or missing q browses all projects, most recent first. source may
   be given more than once and keeps the projects any of them has a record of;
   discipline, likewise, keeps the projects filed under any of them;
@@ -80,7 +81,7 @@ SITE = "Prowl"
 DESCRIPTION_CHARS = 200
 CANONICAL_HOST = "prowl.nu"
 REDIRECTED_HOSTS = {"www.prowl.nu", "web-production-b5a13.up.railway.app"}
-CAUSES = ("load", "type", "filter", "page", "back")
+CAUSES = ("load", "type", "name", "filter", "page", "back")
 MAX_REPORT = 2000  # bytes of a browser's report; they run to about 200
 
 
@@ -148,7 +149,8 @@ def search_projects(
         "shown": querylog.number(request.headers.get("x-shown")),
         "cause": cause if cause in CAUSES else None,
     })
-    return {"results": [search.public(p) for p in results], "total": total, "disciplines": offered, "empty": empty, "filed": filed}
+    named = app.state.index.named(q) if q.strip() else {}
+    return {"results": [search.public(p) | {"named": named.get(p["id"], [])} for p in results], "total": total, "disciplines": offered, "empty": empty, "filed": filed}
 
 
 @app.get("/api/project/{number}")

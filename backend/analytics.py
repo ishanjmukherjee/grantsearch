@@ -8,8 +8,9 @@ responses those visits gave (see feedback), and summarize counts them.
 What is counted, and the numbers that decide it:
 
 - A visit is one tab's stay, as in the query log. Only a visit that did
-  something is counted: typed a search, changed a filter, turned a page,
-  clicked, opened an abstract, shared, or was shown the feedback question.
+  something is counted: typed a search, clicked a name, changed a filter,
+  turned a page, clicked, opened an abstract, shared, or was shown the
+  feedback question.
   Nearly every visit that only opened a page is a crawler's, whatever its
   User-Agent says, and one that is a person's cannot be told from those. A
   visit any of whose events is a bot's is left out, and so is the site's own
@@ -55,7 +56,7 @@ BANDS = (("Result 1", 1, 1), ("Results 2 to 3", 2, 3), ("Results 4 to 10", 4, 10
 # What marks a visit as one that did something. The index holds only these
 # events, a few among the millions of page loads, so finding the visits to
 # count does not read the whole log.
-ACTED = "(kind IN ('click', 'expand', 'share', 'ask', 'dismiss') OR (kind = 'search' AND data->>'cause' IN ('type', 'filter', 'page', 'back')))"
+ACTED = "(kind IN ('click', 'expand', 'share', 'ask', 'dismiss') OR (kind = 'search' AND data->>'cause' IN ('type', 'name', 'filter', 'page', 'back')))"
 INDEX = f"CREATE INDEX IF NOT EXISTS events_acted ON events (at) WHERE {ACTED}"
 made = False  # whether the tables and the index are known to exist
 

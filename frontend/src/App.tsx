@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import filed from './disciplines.json'
 import wordmark from './wordmark.json'
 
@@ -55,6 +55,7 @@ type Project = {
   made_title: string | null
   disciplines: string[] // the ids of those it is filed under, the main one first
   records: ProjectRecord[]
+  named?: string[] // the names printed on it that the query names a person by
 }
 type ExpoEntry = Listing & { year: number; source: string }
 // The source filters, as the row of them reads.
@@ -277,11 +278,11 @@ function visitHeaders(): Record<string, string> {
 }
 
 // Why a search was sent: the page opened on it (as from a link), the query
-// was typed, a filter was changed, a page of results was chosen, or the
-// visitor went back or forward to it.
-type Cause = 'load' | 'type' | 'filter' | 'page' | 'back'
-// The cause of the search the search page opens on: typing on a project page
-// switches to it with what was typed.
+// was typed, a name on a result was clicked, a filter was changed, a page of
+// results was chosen, or the visitor went back or forward to it.
+type Cause = 'load' | 'type' | 'name' | 'filter' | 'page' | 'back'
+// The cause of the search the search page opens on: typing on a project page,
+// or clicking a name there, switches to it with what was typed or clicked.
 let arrival: Cause = 'load'
 // The number of the search whose results are on screen, if any are.
 let shownSeq: number | null = null
@@ -385,6 +386,63 @@ const UNTITLED = 'Untitled Project'
 // what it is about when it has a made title.
 const untitled = (project: Project) => (project.made_title ? `${UNTITLED}: ${project.made_title}` : UNTITLED)
 
+// The names of the people on one result, as its text prints them, and
+// those of them the query named.
+const Names = createContext<{ pattern: RegExp | null; named: Set<string> }>({ pattern: null, named: new Set() })
+
+// What a click on a name does: searches for it, on the search page in place.
+// Null where names are not links.
+const NameSearch = createContext<((name: string) => void) | null>(null)
+
+// A person's name as it is searched for: without an advisor's affiliation.
+const bare = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, '').trim()
+
+// The names a result's text prints, longest first, as one pattern. A name of
+// one word (an advisor some list names by surname alone) is left out, since
+// a search for it would find everyone of that surname.
+function namePattern(names: string[]): RegExp | null {
+  const people = [...new Set(names.map(bare))].filter((n) => n.split(/\s+/).length > 1)
+  if (!people.length) return null
+  people.sort((a, b) => b.length - a.length)
+  const escaped = people.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped.join('|')})(?![\\p{L}\\p{N}])`, 'gu')
+}
+
+// Text that names people, each name a link to the search for it, marked
+// where the query named them; the rest marked as Marked marks it.
+function People({ text }: { text: string }) {
+  const { pattern, named } = useContext(Names)
+  const search = useContext(NameSearch)
+  if (!pattern) return <Marked text={text} />
+  const parts: React.ReactNode[] = []
+  let last = 0
+  for (const m of text.matchAll(pattern)) {
+    const name = m[0]
+    parts.push(<Marked key={`t${last}`} text={text.slice(last, m.index)} />)
+    parts.push(
+      <a
+        key={m.index}
+        className="name"
+        href={`/?${new URLSearchParams({ q: name })}`}
+        // A name is not one of the result's links: following it is a search,
+        // logged as one, not a click on the result.
+        onAuxClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (!search || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+          e.preventDefault()
+          search(name)
+        }}
+      >
+        {named.has(name) ? <mark>{name}</mark> : <Marked text={name} />}
+      </a>,
+    )
+    last = m.index + name.length
+  }
+  parts.push(<Marked key={`t${last}`} text={text.slice(last)} />)
+  return parts
+}
+
 // Text with each quoted phrase in it marked, as find in page does.
 function Marked({ text }: { text: string }) {
   const pattern = useContext(Quotes)
@@ -416,8 +474,8 @@ export default function App() {
   if (!page) return <Search />
   // Typing on a project page switches to the search page in place, so results
   // show as on the search page; Back returns to the project.
-  const search = (q: string) => {
-    arrival = 'type'
+  const search = (q: string, cause: Cause = 'type') => {
+    arrival = cause
     window.history.pushState(null, '', `/?${new URLSearchParams({ q })}`)
     setPath('/')
   }
@@ -1104,7 +1162,7 @@ function Ask({ asking, onChange }: { asking: Asking; onChange: (edit: Partial<As
 
 // A shared project's page: the project with its abstracts open, then the
 // projects most like it. Searching from here goes to the search page.
-function ProjectPage({ number, onSearch }: { number: string; onSearch: (q: string) => void }) {
+function ProjectPage({ number, onSearch }: { number: string; onSearch: (q: string, cause?: Cause) => void }) {
   const [data, setData] = useState<{ project: Project; similar: Project[] } | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -1134,19 +1192,19 @@ function ProjectPage({ number, onSearch }: { number: string; onSearch: (q: strin
     <div className="page">
       <Header />
       <div className="controls">
-        <SearchBox value="" onChange={onSearch} once />
+        <SearchBox value="" onChange={(q) => onSearch(q)} once />
       </div>
       <main>
         {error && <p className="notice error">{error}</p>}
         {!data && !error && <p className="notice">Loading…</p>}
         {data && (
-          <>
+          <NameSearch.Provider value={(name) => onSearch(name, 'name')}>
             <Result project={data.project} place={{ on: 'project' }} open />
             {data.similar.length > 0 && <h2 className="section">Similar projects</h2>}
             {data.similar.map((p, i) => (
               <Result key={p.id} project={p} place={{ on: 'similar', rank: i + 1 }} />
             ))}
-          </>
+          </NameSearch.Provider>
         )}
       </main>
     </div>
@@ -1205,6 +1263,16 @@ function Search() {
   function goTo(n: number) {
     window.history.pushState(null, '', searchUrl(query, n))
     setPage(n)
+  }
+
+  // A name clicked on a result is searched for as if typed, the filters
+  // kept, as its own history entry so that Back returns to the search before.
+  function searchName(name: string) {
+    const next = { ...query, q: name, page: 1 }
+    window.history.pushState(null, '', searchUrl(next, 1))
+    instant.current = true
+    cause.current = 'name'
+    setQuery(next)
   }
 
   useEffect(() => {
@@ -1376,12 +1444,14 @@ function Search() {
         )}
         <Quotes.Provider value={quotes}>
           <Filter.Provider value={filter}>
-            {results?.flatMap((p, i) => [
-              part(i),
-              i === askAt && <Ask key="ask" asking={asking!} onChange={changeAsking} />,
-              <Result key={p.id} project={p} place={{ on: 'search', seq: listed.seq, rank: listed.offset + i + 1 }} />,
-            ])}
-            {results && askAt === results.length && <Ask key="ask" asking={asking!} onChange={changeAsking} />}
+            <NameSearch.Provider value={searchName}>
+              {results?.flatMap((p, i) => [
+                part(i),
+                i === askAt && <Ask key="ask" asking={asking!} onChange={changeAsking} />,
+                <Result key={p.id} project={p} place={{ on: 'search', seq: listed.seq, rank: listed.offset + i + 1 }} />,
+              ])}
+              {results && askAt === results.length && <Ask key="ask" asking={asking!} onChange={changeAsking} />}
+            </NameSearch.Provider>
           </Filter.Provider>
         </Quotes.Provider>
         {pages > 1 && <Pager page={page} pages={pages} href={(n) => searchUrl(query, n)} onGo={goTo} />}
@@ -1889,6 +1959,19 @@ function Result({
       report('click', place, { link: a.dataset.link, record: a.dataset.record })
     }
   }
+  const printed = useMemo(
+    () => ({
+      pattern: namePattern(
+        project.records.flatMap((r) => [
+          ...(r.students ?? []),
+          ...(r.advisors ?? []),
+          ...(r.listings ?? []).flatMap((e) => [...e.presenters, ...e.advisors]),
+        ]),
+      ),
+      named: new Set(project.named ?? []),
+    }),
+    [project],
+  )
   const grants = project.records.filter((r) => r.kind === 'grant')
   const theses = project.records.filter((r) => r.kind === 'thesis')
   const papers = project.records.filter((r) => r.kind === 'paper')
@@ -2033,103 +2116,105 @@ function Result({
   const below = [...(apart ? [] : winners), ...rest.flatMap((s) => sources(s, false)), ...rest.flatMap(credit), ...lists]
 
   return (
-    <article className="result" onClick={clicked} onAuxClick={clicked}>
-      <ShareButton project={project} place={place} />
-      <div className="tags">
-        {grants.map((g) => (
-          <Tag key={g.id} look="surg" source={g.source === 'surg' ? 'surg' : ''} year={g.year} name={SOURCE_NAMES[g.source]} />
+    <Names.Provider value={printed}>
+      <article className="result" onClick={clicked} onAuxClick={clicked}>
+        <ShareButton project={project} place={place} />
+        <div className="tags">
+          {grants.map((g) => (
+            <Tag key={g.id} look="surg" source={g.source === 'surg' ? 'surg' : ''} year={g.year} name={SOURCE_NAMES[g.source]} />
+          ))}
+          {years.map((s) => (
+            <Tag key={`${s.source} ${s.year}`} look="expo" source="expo" year={s.year} name={SOURCE_NAMES[s.source]} />
+          ))}
+          {/* One tag a year, also for a thesis two departments list: the
+              source links name the department. */}
+          {[...new Set(theses.map((t) => t.year))].map((year) => (
+            <Tag key={year} look="thesis" source="theses" year={year} name="Thesis" />
+          ))}
+          {papers.map((x) => (
+            <Tag key={x.id} look="nurj" source="nurj" year={x.year} name="NURJ" />
+          ))}
+          {/* One tag for all a project's fellowships, which can run to
+              fifteen years: the academic years they span. */}
+          {fellowships.length > 0 && (
+            <Tag look="leopold" source="leopold" year={fellowships[0].year} last={fellowships.at(-1)!.year} name="Leopold" />
+          )}
+          {/* The disciplines the project is filed under. Each is a link to
+              the search with it chosen, or dropped if it is chosen already;
+              on the search page a plain click changes the filter in place. */}
+          {filedUnder.length > 0 && (
+            <span className="filed">
+              {filedUnder.map((d) => {
+                const { label } = DISCIPLINE.get(d)!
+                const on = filter?.chosen.includes(d) ?? false
+                return (
+                  <span key={d}>
+                    <a
+                      href={filter ? filter.href(d) : `/?discipline=${d}`}
+                      className={on ? 'on' : undefined}
+                      title={on ? `Stop filtering by ${label}` : `Filter by ${label}`}
+                      onClick={(e) => {
+                        if (!filter || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                        e.preventDefault()
+                        filter.toggle(d)
+                      }}
+                    >
+                      {label}
+                    </a>
+                  </span>
+                )
+              })}
+            </span>
+          )}
+        </div>
+        <h2>
+          <a href={`/p/${project.share}`} data-link="page">
+            {project.title ? <Marked text={project.title} /> : <span className="untitled">{untitled(project)}</span>}
+          </a>
+        </h2>
+        <p className="people">
+          <People text={top.length ? byline(top) : facultyLine} />
+        </p>
+        {apart && <Links links={winners} />}
+        {shown.map(({ section, heading, who }) => (
+          <Abstract
+            key={section.key}
+            section={section}
+            heading={heading}
+            people={who}
+            links={apart ? [...sources(section, heading !== null), ...credit(section)] : []}
+            place={place}
+            open={open}
+          />
         ))}
-        {years.map((s) => (
-          <Tag key={`${s.source} ${s.year}`} look="expo" source="expo" year={s.year} name={SOURCE_NAMES[s.source]} />
-        ))}
-        {/* One tag a year, also for a thesis two departments list: the
-            source links name the department. */}
-        {[...new Set(theses.map((t) => t.year))].map((year) => (
-          <Tag key={year} look="thesis" source="theses" year={year} name="Thesis" />
-        ))}
-        {papers.map((x) => (
-          <Tag key={x.id} look="nurj" source="nurj" year={x.year} name="NURJ" />
-        ))}
-        {/* One tag for all a project's fellowships, which can run to
-            fifteen years: the academic years they span. */}
         {fellowships.length > 0 && (
-          <Tag look="leopold" source="leopold" year={fellowships[0].year} last={fellowships.at(-1)!.year} name="Leopold" />
+          <Fellows fellowships={fellowships} title={project.title} heading={top.length ? facultyLine : null} open={open} />
         )}
-        {/* The disciplines the project is filed under. Each is a link to
-            the search with it chosen, or dropped if it is chosen already;
-            on the search page a plain click changes the filter in place. */}
-        {filedUnder.length > 0 && (
-          <span className="filed">
-            {filedUnder.map((d) => {
-              const { label } = DISCIPLINE.get(d)!
-              const on = filter?.chosen.includes(d) ?? false
-              return (
-                <span key={d}>
-                  <a
-                    href={filter ? filter.href(d) : `/?discipline=${d}`}
-                    className={on ? 'on' : undefined}
-                    title={on ? `Stop filtering by ${label}` : `Filter by ${label}`}
-                    onClick={(e) => {
-                      if (!filter || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
-                      e.preventDefault()
-                      filter.toggle(d)
-                    }}
-                  >
-                    {label}
-                  </a>
-                </span>
-              )
-            })}
-          </span>
-        )}
-      </div>
-      <h2>
-        <a href={`/p/${project.share}`} data-link="page">
-          {project.title ? <Marked text={project.title} /> : <span className="untitled">{untitled(project)}</span>}
-        </a>
-      </h2>
-      <p className="people">
-        <Marked text={top.length ? byline(top) : facultyLine} />
-      </p>
-      {apart && <Links links={winners} />}
-      {shown.map(({ section, heading, who }) => (
-        <Abstract
-          key={section.key}
-          section={section}
-          heading={heading}
-          people={who}
-          links={apart ? [...sources(section, heading !== null), ...credit(section)] : []}
-          place={place}
-          open={open}
-        />
-      ))}
-      {fellowships.length > 0 && (
-        <Fellows fellowships={fellowships} title={project.title} heading={top.length ? facultyLine : null} open={open} />
-      )}
-      {offered.map((section) => (
-        <Abstract
-          key={section.key}
-          section={section}
-          heading={`Faculty-provided project description, ${academicYear(section.records![0])}`}
-          people={null}
-          links={
-            section.records![0].offered
-              ? [
-                  sourceLink(
-                    section.key,
-                    'leopold-offered',
-                    section.records![0].offered,
-                    `Faculty projects ${academicYear(section.records![0])} (archived)`,
-                  ),
-                ]
-              : []
-          }
-          place={place}
-          open={open}
-        />
-      ))}
-      <Links links={below} />
-    </article>
+        {offered.map((section) => (
+          <Abstract
+            key={section.key}
+            section={section}
+            heading={`Faculty-provided project description, ${academicYear(section.records![0])}`}
+            people={null}
+            links={
+              section.records![0].offered
+                ? [
+                    sourceLink(
+                      section.key,
+                      'leopold-offered',
+                      section.records![0].offered,
+                      `Faculty projects ${academicYear(section.records![0])} (archived)`,
+                    ),
+                  ]
+                : []
+            }
+            place={place}
+            open={open}
+          />
+        ))}
+        <Links links={below} />
+      </article>
+    </Names.Provider>
   )
 }
 
@@ -2182,7 +2267,7 @@ function Fellows({
     <section className="fellows">
       {heading && (
         <h3>
-          <Marked text={heading} />
+          <People text={heading} />
         </h3>
       )}
       <ul>
@@ -2190,7 +2275,7 @@ function Fellows({
           <li key={x.key}>
             <span className="when">{x.when}</span>
             <span>
-              <Marked text={list(x.fellows)} />
+              <People text={list(x.fellows)} />
               {x.as && (
                 <span className="as">
                   , as “<Marked text={x.as} />”
@@ -2531,7 +2616,7 @@ function Abstract({
       )}
       {people && (
         <p className="people">
-          <Marked text={people} />
+          <People text={people} />
         </p>
       )}
       {section.abstract && (

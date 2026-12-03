@@ -992,6 +992,25 @@ mark::selection {
 /* A section's own links, and a grant's under the card's byline: closer to
    what they belong to than the next section is. */
 .abstract .links,
+/* A person's name: a search for them, quiet until pointed at. */
+a.name {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.name:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (hover: hover) {
+  a.name:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .people + .links {
   margin-top: 8px;
 }

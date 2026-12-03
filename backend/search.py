@@ -552,6 +552,12 @@ class Index:
             ranked += [i for i in self.browse_orders[frozenset()] if keep[i] and i not in taken]
         return page(ranked, self.offered(ranked[:FACET_N]))
 
+    def named(self, query: str) -> dict[str, list[str]]:
+        """For each project search puts first because the query names someone
+        (see people.People.named), the names printed on it that it took for
+        them. Quote marks are dropped, as search drops them."""
+        return self.people.named(re.sub(f"[{QUOTE_MARKS}]", " ", query))
+
 
 def parts(filed: np.ndarray, choices: tuple[tuple[int, ...], ...], ranked: list[int], by_match: bool) -> tuple[list[int], dict | None]:
     """The projects of ranked that meet any of the choices, each the columns

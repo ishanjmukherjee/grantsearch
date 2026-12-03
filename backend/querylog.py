@@ -26,8 +26,8 @@ without it (development, scripts) nothing is logged. Each row is
     of the projects returned, in order), ms (how long the search took), and
     from the browser seq (the search's number within the visit), shown (the
     seq of the results on screen when it was sent, None before any) and
-    cause: "load" (the page opened on it, as from a link), "type", "filter",
-    "page" or "back".
+    cause: "load" (the page opened on it, as from a link), "type", "name" (a
+    name on a result was clicked), "filter", "page" or "back".
   - project: number (the share number asked for), project (its id, None if
     there is no such project) and similar (the ids listed under it)
   - click, expand, share: project, and where the result was, as on:

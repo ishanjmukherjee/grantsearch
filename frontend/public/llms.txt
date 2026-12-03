@@ -29,6 +29,7 @@ Each result is one project:
 - `share`: the project's number. Its page is `https://prowl.nu/p/<share>`: give people this link.
 - `title`: the project's title. When it is null, `made_title` is a title written for a project whose sources print none.
 - `disciplines`: the ids it is filed under, the main one first.
+- `named` (in a search only): the names printed on the project that the query names a person by, as `records` prints them; empty when the query names no one on it.
 - `records`: what the project is known from, each with `source`, `kind`, `year`, `title` and `url` (the source's own page or document), and, depending on the kind, `students`, `advisors`, `abstract`, `department`, `pdf` (a copy Prowl hosts), `qa` (a NURJ paper whose `url` is a post with a Q&A with the student) and, for a poster, `listings` with its `presenters`, `advisors` and `abstract`.
 
 ## One project

@@ -1,9 +1,11 @@
 """The people named on projects, and matching typed names against them.
 
 Each person is a distinct name in one role, "student" (a grant awardee, Expo
-presenter or Leopold Fellow) or "advisor" (a grant's advisor, one on an Expo
-listing's advisor line, or the faculty member a fellowship's project is
-under), with the projects that name them. A name is stored only as its parts:
+presenter, Leopold Fellow, thesis writer or NURJ author) or "advisor" (a
+grant's advisor, one on an Expo listing's advisor line, the faculty member a
+fellowship's project is under, or a thesis's or NURJ paper's advisor), with
+the projects that name them and the names as printed (shown). A name is
+stored only as its parts:
 
 - first: given names, including a preferred name the source puts in
   parentheses ("Xinyuan (Joyce) Pu" has first names Xinyuan and Joyce)
@@ -26,7 +28,8 @@ with an s after it, as a plural or a possessive with its apostrophe dropped:
 keeps "dancer" from being Danner.
 
 pins() decides when a query names someone confidently enough that search
-should put their projects first. A missed name only falls back to the normal
+should put their projects first, and named() which printed names on those
+projects it took for them, for the site to mark. A missed name only falls back to the normal
 ranking, while a wrong pin buries a topic search's results with nothing on
 screen to say why, so the rules favor precision:
 
@@ -101,15 +104,17 @@ class People:
         self.text_words: set[str] = set()
         found: dict[tuple, dict] = {}
         for p in projects:
-            mentions = [(x["role"], x) for r in p["records"] if r["kind"] in ("grant", "fellowship") for x in r["people"]]
+            mentions = [(x["role"], x) for r in p["records"] for x in r["people"] if x["first"].strip()]
             for e in p["entries"]:
                 mentions += [("student", x) for x in e["presenters"]]
                 mentions += [("advisor", x) for x in e["advisors"]]
             for role, x in mentions:
                 key = (role, fold(x["first"]).strip(), fold(x["last"]).strip())
-                person = found.setdefault(key, {**split_name(x), "role": role, "projects": []})
+                person = found.setdefault(key, {**split_name(x), "role": role, "projects": [], "shown": []})
                 if p["id"] not in person["projects"]:
                     person["projects"].append(p["id"])
+                if (shown := f"{x['first']} {x['last']}") not in person["shown"]:
+                    person["shown"].append(shown)
 
             own_names = {f for _, x in mentions for word in f"{x['first']} {x['last']}".split() for f in forms(word)}
             texts = [p["title"], *(c["gloss"] or "" for c in p["cards"]), *(x for e in p["entries"] for x in (e["title"], e["abstract"]))]
@@ -201,21 +206,36 @@ class People:
                 out.append({"person": self.people[i], "score": sum(m[0] for m in matched.values()), "words": {q: (m[2], m[0]) for q, m in matched.items()}})
         return sorted(out, key=lambda m: -m["score"])
 
-    def pins(self, query: str) -> tuple[dict[str, float], bool]:
-        """The projects to put first for a query, by the module docstring's
-        rules, each with the best score of a pinned person naming it; and
-        whether the query has words beyond the pinned names."""
+    def pinned(self, query: str) -> tuple[list[dict], list[str]]:
+        """The matches of the people a query names confidently enough to
+        pin, by the module docstring's rules; and the query's words."""
         words = query_words(query)
         matches = self.match(query)
         pinned = [m for m in matches if len(m["words"]) >= 2]
         if not pinned and len(words) == 1 and words[0] not in self.text_words:
             exact = [m for m in matches if m["words"][words[0]][1] == EXACT]
             pinned = exact or matches
+        return pinned, words
+
+    def pins(self, query: str) -> tuple[dict[str, float], bool]:
+        """The projects to put first for a query, each with the best score of
+        a pinned person naming it; and whether the query has words beyond the
+        pinned names."""
+        pinned, words = self.pinned(query)
         scores: dict[str, float] = {}
         for m in pinned:
             for pid in m["person"]["projects"]:
                 scores[pid] = max(scores.get(pid, 0.0), m["score"])
         return scores, any(len(m["words"]) < len(words) for m in pinned)
+
+    def named(self, query: str) -> dict[str, list[str]]:
+        """For each project a query pins, the names printed on it of the
+        people it pins for: what made it come first."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for m in self.pinned(query)[0]:
+            for pid in m["person"]["projects"]:
+                out[pid] += [s for s in m["person"]["shown"] if s not in out[pid]]
+        return dict(out)
 
     def only_particles(self, i: int) -> bool:
         """Whether a person's surname is nothing but particles ("Le", "Du")."""
