@@ -1743,6 +1743,11 @@ const LIST_MARGIN = 12 // kept clear between the open list and the window's bott
 // place; chosen chips that don't fit are counted in a chip after those that
 // do, which opens the list, where all that is chosen shows. Under a finger
 // the row scrolls sideways instead, fading at an edge that hides more.
+//
+// A search that finds nothing offers nothing, and with nothing chosen the
+// row is then empty: the button alone stands at its start and reads "Any
+// discipline", as the year selects read "Any year". It keeps the row's
+// height, so the notice below does not move as a query stops matching.
 function Disciplines({
   offered,
   browsing,
@@ -1769,6 +1774,7 @@ function Disciplines({
   const held = choices(chosen)
   const rest = offers(offered, chosen, browsing)
   const key = [...held.map((c) => c.key), '', ...rest].join('|')
+  const bare = !held.length && !rest.length
 
   useLayoutEffect(() => {
     const el = rail.current!
@@ -1876,7 +1882,7 @@ function Disciplines({
     </svg>
   )
   return (
-    <div className="disciplines" ref={root}>
+    <div className={bare ? 'disciplines bare' : 'disciplines'} ref={root}>
       <div className={`rail${fit.before ? ' before' : ''}${fit.after ? ' after' : ''}`} ref={rail} role="group" aria-label="Disciplines">
         {held.map((c) => (
           <button
@@ -1910,10 +1916,10 @@ function Disciplines({
         ref={opener}
         aria-expanded={open}
         aria-controls="all-disciplines"
-        aria-label="All disciplines"
+        aria-label={bare ? undefined : 'All disciplines'}
         onClick={() => setOpen(!open)}
       >
-        More
+        {bare ? 'Any discipline' : 'More'}
         <svg viewBox="4.75 7.75 14.5 8.5" aria-hidden="true">
           <path d="M6 9l6 6 6-6" />
         </svg>
